@@ -5,7 +5,7 @@
 //! instant cancellation, then delegates installation (with automatic rollback snapshot) to
 //! [`super::install::install_from_zip`].
 
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -366,6 +366,20 @@ pub fn parse_catalog_html(html: &str) -> Vec<CspRelease> {
     releases
 }
 
+fn is_disallowed_ipv4(v4: Ipv4Addr) -> bool {
+    let [a, b, ..] = v4.octets();
+    v4.is_loopback()
+        || v4.is_private()
+        || v4.is_link_local()
+        || v4.is_unspecified()
+        || v4.is_broadcast()
+        || v4.is_multicast()
+        // `0.0.0.0/8` ("this network"; `0.x.y.z` reaches local hosts on some stacks).
+        || a == 0
+        // `100.64.0.0/10` carrier-grade NAT shared address space.
+        || (a == 100 && (b & 0xc0) == 64)
+}
+
 fn is_disallowed_redirect_host(url: &reqwest::Url) -> bool {
     let Some(host) = url.host_str() else {
         return true;
@@ -377,16 +391,11 @@ fn is_disallowed_redirect_host(url: &reqwest::Url) -> bool {
     let ip_str = lower.trim_start_matches('[').trim_end_matches(']');
     if let Ok(ip) = ip_str.parse::<IpAddr>() {
         return match ip {
-            IpAddr::V4(v4) => {
-                v4.is_loopback()
-                    || v4.is_private()
-                    || v4.is_link_local()
-                    || v4.is_unspecified()
-                    || v4.is_broadcast()
-                    || v4.is_multicast()
-            }
+            IpAddr::V4(v4) => is_disallowed_ipv4(v4),
             IpAddr::V6(v6) => {
-                v6.is_loopback()
+                // `::ffff:a.b.c.d` routes to the embedded IPv4 address.
+                v6.to_ipv4_mapped().is_some_and(is_disallowed_ipv4)
+                    || v6.is_loopback()
                     || v6.is_unspecified()
                     || v6.is_multicast()
                     || (v6.segments()[0] & 0xfe00) == 0xfc00
@@ -693,6 +702,34 @@ mod tests {
         assert!(!is_disallowed_redirect_host(
             &reqwest::Url::parse("https://acstuff.club/patch/").unwrap()
         ));
+    }
+
+    #[test]
+    fn blocks_mapped_ipv6_cgnat_and_this_network_redirect_hosts() {
+        let blocked = |s: &str| is_disallowed_redirect_host(&reqwest::Url::parse(s).unwrap());
+        for url in [
+            "https://[::ffff:127.0.0.1]/patch",
+            "https://[::ffff:10.0.0.1]/patch",
+            "https://[::ffff:169.254.169.254]/latest/meta-data",
+            "https://[::ffff:192.168.0.1]/patch",
+            "https://100.64.0.1/patch",
+            "https://100.127.255.254/patch",
+            "https://0.0.0.0/patch",
+            "https://0.1.2.3/patch",
+            "https://[::1]/patch",
+            "https://[fd00::1]/patch",
+        ] {
+            assert!(blocked(url), "{url}");
+        }
+        for url in [
+            "https://100.63.255.255/patch",
+            "https://100.128.0.1/patch",
+            "https://1.1.1.1/patch",
+            "https://[::ffff:1.1.1.1]/patch",
+            "https://[2606:4700::1111]/patch",
+        ] {
+            assert!(!blocked(url), "{url}");
+        }
     }
 
     #[tokio::test]

@@ -3,6 +3,7 @@ use std::path::Path;
 use serde::Serialize;
 
 use crate::ini::IniDoc;
+use crate::mods::is_plain_name;
 
 #[derive(Debug, Clone, PartialEq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -48,6 +49,10 @@ pub fn list_weathers(ac_root: &Path) -> Vec<WeatherInfo> {
 }
 
 pub fn find(ac_root: &Path, id: &str) -> Option<WeatherInfo> {
+    // `id` comes from the UI / saved presets; never let it escape `content/weather`.
+    if !is_plain_name(id) {
+        return None;
+    }
     read_weather(&ac_root.join("content").join("weather").join(id))
 }
 
@@ -81,6 +86,24 @@ mod tests {
             "Heavy Clouds"
         );
         assert!(find(&ac.root, "nope").is_none());
+    }
+
+    #[test]
+    fn find_rejects_ids_that_escape_the_weather_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ac = FakeAc::sample(tmp.path()).unwrap();
+        // `content/weather/../weather/3_clear` would resolve to a real weather folder.
+        for bad in [
+            "",
+            ".",
+            "..",
+            "../weather/3_clear",
+            "..\\weather\\3_clear",
+            "C:3_clear",
+        ] {
+            assert!(find(&ac.root, bad).is_none(), "{bad}");
+        }
+        assert!(find(&ac.root, "3_clear").is_some());
     }
 
     #[test]

@@ -116,13 +116,19 @@ pub fn split_extended_port(raw_name: &str) -> (String, Option<u16>) {
 }
 
 /// Only allows valid `http://` and `https://` URLs with a host for external download links.
+/// Embedded credentials are rejected: `https://trusted.example@evil.example/` would
+/// otherwise display a trusted-looking prefix while pointing at another host.
 pub fn sanitize_http_url(raw: Option<&str>) -> Option<String> {
     let s = raw?.trim();
     if s.contains(char::is_whitespace) {
         return None;
     }
     let parsed = reqwest::Url::parse(s).ok()?;
-    if matches!(parsed.scheme(), "http" | "https") && parsed.host().is_some() {
+    if matches!(parsed.scheme(), "http" | "https")
+        && parsed.host().is_some()
+        && parsed.username().is_empty()
+        && parsed.password().is_none()
+    {
         Some(parsed.to_string())
     } else {
         None
@@ -516,6 +522,18 @@ mod tests {
         assert_eq!(sanitize_http_url(Some("file:///C:/evil.exe")), None);
         assert_eq!(sanitize_http_url(Some("javascript:alert(1)")), None);
         assert_eq!(sanitize_http_url(Some("https://a.com/has space")), None);
+        assert_eq!(
+            sanitize_http_url(Some("https://racedepartment.com@evil.example/mod.zip")),
+            None
+        );
+        assert_eq!(
+            sanitize_http_url(Some("https://user:secret@example.com/mod.zip")),
+            None
+        );
+        assert_eq!(
+            sanitize_http_url(Some("http://:pw@example.com/mod.zip")),
+            None
+        );
     }
 
     #[test]
