@@ -1,0 +1,89 @@
+[package]
+name = "pitlane"
+version = "0.1.0"
+description = "Pitlane — launcher and content manager for Assetto Corsa"
+edition = "2024"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[lib]
+# The `_lib` suffix may seem redundant but it is necessary
+# to make the lib name unique and wouldn't conflict with the bin name.
+# This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
+name = "pitlane_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2.0.21"
+dirs = "7.0.0"
+log = "0.4.35"
+rusqlite = { version = "0.43.0", features = ["bundled"] }
+tauri-specta = { version = "=2.0.0-rc.29", features = ["derive", "typescript"] }
+specta = { version = "=2.0.0-rc.28", features = ["derive"] }
+specta-typescript = "0.0.15"
+tauri-plugin-log = "2.10.2"
+rfd = { version = "0.15", default-features = false, features = ["common-controls-v6"] }
+tauri-plugin-single-instance = "2.5.5"
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
+winreg = "0.56.0"
+json5 = "1.3.8"
+encoding_rs = "0.8.44"
+blake3 = "1.8.9"
+rayon = "1.12.0"
+tauri-plugin-dialog = "2.9.0"
+tauri-plugin-opener = "2.7.3"
+zip = "9.9.0"
+sevenz-rust2 = "0.27.0"
+unrar-ng = "0.7.7"
+trash = "5.4.0"
+notify-debouncer-mini = "0.8.0"
+reqwest = { version = "0.12", default-features = false, features = ["default-tls", "gzip", "json"] }
+tokio = { version = "1", features = ["fs", "net", "sync", "time", "io-util", "macros", "rt"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+
+
+# Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "unwind"
+strip = true
+
+[dev-dependencies]
+tempfile = "3.27.0"
+
+[features]
+dev-tools = []
+
+[[example]]
+name = "fake_ac"
+required-features = ["dev-tools"]
+
+[[example]]
+name = "fake_acs"
+required-features = ["dev-tools"]
+
+[[example]]
+name = "quick_drive"
+required-features = ["dev-tools"]
+
+[[example]]
+name = "fake_mods"
+required-features = ["dev-tools"]
+
+[[example]]
+name = "fake_online"
+required-features = ["dev-tools"]
+
+[[example]]
+name = "fake_csp"
+required-features = ["dev-tools"]
