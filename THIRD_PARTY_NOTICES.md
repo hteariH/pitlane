@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-Pitlane is licensed under the MIT License (see `LICENSE`). It builds on open-source software and libraries, including:
+Pitlane is licensed under the GNU General Public License v3.0 or later (`GPL-3.0-or-later`; see `LICENSE`), with an explicit Section 7 Additional Permission for linking with UnRAR (see `LICENSE-EXCEPTIONS.md`). It builds on open-source software and libraries, including:
 
 ## UnRAR (`unrar-ng`)
 

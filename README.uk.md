@@ -88,4 +88,4 @@ cargo run --manifest-path src-tauri/Cargo.toml --example fake_csp --features dev
 
 ## Ліцензія
 
-Поширюється за ліцензією [MIT License](LICENSE). Відомості про сторонні компоненти див. у [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) (зокрема ліцензію UnRAR для розпакування `.rar` через `unrar-ng`).
+Поширюється за ліцензією [GNU General Public License v3.0 або пізнішої версії (GPL-3.0-or-later)](LICENSE) з [додатковим дозволом за розділом 7 GPLv3 для UnRAR](LICENSE-EXCEPTIONS.md). Відомості про сторонні компоненти див. у [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) (зокрема ліцензію UnRAR для розпакування `.rar` через `unrar-ng`).

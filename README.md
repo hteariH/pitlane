@@ -88,4 +88,4 @@ Then choose one of the zips in **Mods → Custom Shaders Patch → Install / upd
 
 ## License
 
-Licensed under the [MIT License](LICENSE). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for third-party notices (including the UnRAR license for `.rar` extraction via `unrar-ng`).
+Licensed under the [GNU General Public License v3.0 or later (GPL-3.0-or-later)](LICENSE), with an [Additional Permission under GPLv3 Section 7 for UnRAR](LICENSE-EXCEPTIONS.md). See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for third-party notices (including the UnRAR license for `.rar` extraction via `unrar-ng`).
