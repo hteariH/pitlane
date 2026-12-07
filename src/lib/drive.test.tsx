@@ -24,6 +24,7 @@ describe("useDriveEditor", () => {
     });
     await waitFor(() => expect(result.current.editor.setup?.durationMinutes).toBe(99));
   });
+
   it("flushes only the latest pending edit on unmount and cancels its timer", async () => {
     const { calls } = mockBackend();
     const writes = () => calls.filter(({ cmd }) => cmd === "set_drive_setup");
