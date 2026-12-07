@@ -275,7 +275,13 @@ pub fn read_result(
     let Ok(meta) = std::fs::metadata(&path) else {
         return Ok(None);
     };
-    if !meta.modified().is_ok_and(|modified| modified >= started) {
+    // Windows NTFS file mtimes use the ~15.6 ms coarse system clock while
+    // `SystemTime::now()` uses the precise clock, so a file written right after
+    // `started` can carry a slightly earlier mtime.
+    let threshold = started
+        .checked_sub(Duration::from_millis(50))
+        .unwrap_or(started);
+    if !meta.modified().is_ok_and(|modified| modified >= threshold) {
         return Ok(None);
     }
     let out = race_out::parse(&std::fs::read(&path)?)?;
