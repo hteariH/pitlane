@@ -6,6 +6,7 @@ pub mod detect;
 pub mod fsops;
 pub mod install;
 pub mod manage;
+mod rar;
 pub mod task;
 
 use std::time::{SystemTime, UNIX_EPOCH};
