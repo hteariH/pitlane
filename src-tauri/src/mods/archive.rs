@@ -367,6 +367,16 @@ fn rar_entry(source: &Path, header: &rar::Header) -> Result<(Entry, Option<PathB
     Ok((entry, copy_of))
 }
 
+/// Whether two validated relative paths name the same file (case-insensitively on
+/// Windows, where `a.txt` and `A.txt` are one file).
+fn same_rel_path(a: &Path, b: &Path) -> bool {
+    if cfg!(windows) {
+        a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+    } else {
+        a == b
+    }
+}
+
 /// Streams the current RAR entry into `root/rel`; never writes more than the
 /// remaining `budget`, even when the header understates the entry's size.
 fn write_rar_file(
@@ -448,6 +458,11 @@ fn unpack_rar(
             archive.skip().map_err(failure)?;
             continue;
         }
+        // The archive is opened twice; never write more files than the listing allowed,
+        // even if it changed in between.
+        if done >= total {
+            return Err(too_large(format!("{} files", done + 1)));
+        }
         let file_time = header.file_time;
         let modified = dos_time((file_time >> 16) as u16, file_time as u16);
         match copy_of {
@@ -461,8 +476,11 @@ fn unpack_rar(
                         entry.path.display().to_string(),
                     ));
                 }
-                let mut reader = File::open(&from)?;
-                write_file(dest, &entry.path, &mut reader, &mut budget, modified)?;
+                // A copy onto itself is already in place; creating it would truncate it.
+                if !same_rel_path(&target, &entry.path) {
+                    let mut reader = File::open(&from)?;
+                    write_file(dest, &entry.path, &mut reader, &mut budget, modified)?;
+                }
             }
             None => write_rar_file(
                 &mut archive,
@@ -876,6 +894,56 @@ mod tests {
             assert_eq!(err.detail, "b.txt", "{target:?}");
             assert!(!out.join("b.txt").exists(), "{target:?}");
         }
+    }
+
+    #[test]
+    fn rar_file_copies_onto_themselves_keep_the_data() {
+        let names: &[&str] = if cfg!(windows) {
+            &["a.txt", "A.txt"]
+        } else {
+            &["a.txt"]
+        };
+        for &copy_name in names {
+            let tmp = tempfile::tempdir().unwrap();
+            let archive = tmp.path().join("self.rar");
+            std::fs::write(
+                &archive,
+                mods::rar5_custom(&[
+                    ("a.txt", b"data", 0x20, None),
+                    (copy_name, b"", 0x20, Some((5, "a.txt"))),
+                ]),
+            )
+            .unwrap();
+            let out = tmp.path().join("out");
+            unpack(&archive, &out, Limits::default(), &|_, _| {}).unwrap();
+            assert_eq!(read(&out.join("a.txt")), "data", "{copy_name}");
+        }
+    }
+
+    #[test]
+    fn rar_file_count_is_rechecked_when_the_archive_changes_between_passes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let archive = tmp.path().join("swap.rar");
+        std::fs::write(&archive, mods::rar5_stored(&[("a.bin", b"a")])).unwrap();
+        let out = tmp.path().join("out");
+        let one = Limits {
+            max_bytes: 10_000,
+            max_files: 1,
+        };
+        // The listing pass sees one file; the archive grows before it is read again.
+        let err = unpack(&archive, &out, one, &|done, _| {
+            if done == 0 {
+                std::fs::write(
+                    &archive,
+                    mods::rar5_stored(&[("a.bin", b"a"), ("b.bin", b"b"), ("c.bin", b"c")]),
+                )
+                .unwrap();
+            }
+        })
+        .unwrap_err();
+        assert_eq!(err.code, ModErrorCode::TooLarge, "{}", err.detail);
+        assert!(!out.join("b.bin").exists());
+        assert!(!out.join("c.bin").exists());
     }
 
     #[test]
