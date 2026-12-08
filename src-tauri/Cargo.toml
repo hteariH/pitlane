@@ -42,6 +42,8 @@ tauri-plugin-opener = "2.7.3"
 zip = "9.9.0"
 sevenz-rust2 = "0.27.0"
 unrar-ng = "0.7.7"
+unrar-ng-sys = "0.7.7"
+widestring = "1.2.1"
 trash = "5.4.0"
 notify-debouncer-mini = "0.8.0"
 reqwest = { version = "0.12", default-features = false, features = ["default-tls", "gzip", "json"] }

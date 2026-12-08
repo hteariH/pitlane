@@ -1,11 +1,11 @@
 //! Unpacking zip / 7z / rar archives (and copying dropped folders) into a staging folder.
 
 use std::fs::File;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use super::{ModErrorCode, ModFailure, days_from_civil};
+use super::{ModErrorCode, ModFailure, days_from_civil, rar};
 
 /// Zip-bomb guards: an unpacked source may not exceed these.
 pub const MAX_UNPACKED_BYTES: u64 = 20 * 1024 * 1024 * 1024;
@@ -322,38 +322,6 @@ fn unpack_7z(
     result.map_err(|e| sevenz_failure(source, e))
 }
 
-/// A RAR entry must be a plain file: symlinks, junctions and hard links (RAR5 redirection
-/// records) could point outside the staging folder.
-fn reject_links(path: &Path, rel: &Path) -> Result<(), ModFailure> {
-    let unsafe_entry = || ModFailure::new(ModErrorCode::UnsafePath, rel.display().to_string());
-    let meta = std::fs::symlink_metadata(path)?;
-    if !meta.is_file() || meta.file_type().is_symlink() || link_count(path)? > 1 {
-        return Err(unsafe_entry());
-    }
-    Ok(())
-}
-
-#[cfg(windows)]
-fn link_count(path: &Path) -> io::Result<u32> {
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
-    };
-    let file = File::open(path)?;
-    // SAFETY: the handle is valid for the lifetime of `file`; the struct is plain data.
-    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
-    if unsafe { GetFileInformationByHandle(file.as_raw_handle() as _, &mut info) } == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(info.nNumberOfLinks)
-}
-
-#[cfg(unix)]
-fn link_count(path: &Path) -> io::Result<u32> {
-    use std::os::unix::fs::MetadataExt;
-    Ok(std::fs::metadata(path)?.nlink() as u32)
-}
-
 fn rar_failure(source: &Path, e: unrar_ng::error::UnrarError) -> ModFailure {
     match e.code {
         unrar_ng::error::Code::MissingPassword | unrar_ng::error::Code::BadPassword => {
@@ -363,74 +331,165 @@ fn rar_failure(source: &Path, e: unrar_ng::error::UnrarError) -> ModFailure {
     }
 }
 
+/// Validates a RAR header before anything is written: its name must be valid Unicode
+/// and safe, and it may not be a symlink, junction or hard link (they could point
+/// outside the staging folder). A file copy ("-oi") yields its validated source path.
+fn rar_entry(source: &Path, header: &rar::Header) -> Result<(Entry, Option<PathBuf>), ModFailure> {
+    if header.is_encrypted() {
+        return Err(encrypted(source));
+    }
+    if header.is_split() {
+        return Err(ModFailure::new(
+            ModErrorCode::Unsupported,
+            format!("{} (multi-part RAR)", source.display()),
+        ));
+    }
+    let unsafe_path = |name: &str| ModFailure::new(ModErrorCode::UnsafePath, name);
+    let name = header.name.as_deref().map_err(|lossy| unsafe_path(lossy))?;
+    let path = safe_relative(name)?;
+    let copy_of = match &header.redirect {
+        rar::Redirect::None => None,
+        rar::Redirect::Link => return Err(unsafe_path(name)),
+        rar::Redirect::FileCopy(target) => {
+            let target = target.as_deref().map_err(|_| unsafe_path(name))?;
+            let target = safe_relative(target).map_err(|_| unsafe_path(name))?;
+            if target.as_os_str().is_empty() || header.is_directory() {
+                return Err(unsafe_path(name));
+            }
+            Some(target)
+        }
+    };
+    let entry = Entry {
+        path,
+        size: header.unpacked_size,
+        dir: header.is_directory(),
+    };
+    Ok((entry, copy_of))
+}
+
+/// Whether two validated relative paths name the same file (case-insensitively on
+/// Windows, where `a.txt` and `A.txt` are one file).
+fn same_rel_path(a: &Path, b: &Path) -> bool {
+    if cfg!(windows) {
+        a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+    } else {
+        a == b
+    }
+}
+
+/// Streams the current RAR entry into `root/rel`; never writes more than the
+/// remaining `budget`, even when the header understates the entry's size.
+fn write_rar_file(
+    archive: &mut rar::Archive,
+    source: &Path,
+    root: &Path,
+    rel: &Path,
+    budget: &mut u64,
+    modified: Option<SystemTime>,
+) -> Result<(), ModFailure> {
+    let path = root.join(rel);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut file = File::create(&path)?;
+    let limit = *budget;
+    let mut copied = 0u64;
+    let mut write_error = None;
+    let finished = archive
+        .read(&mut |chunk| {
+            let len = chunk.len() as u64;
+            if len > limit - copied {
+                return false;
+            }
+            match file.write_all(chunk) {
+                Ok(()) => {
+                    copied += len;
+                    true
+                }
+                Err(e) => {
+                    write_error = Some(e);
+                    false
+                }
+            }
+        })
+        .map_err(|e| rar_failure(source, e))?;
+    if let Some(e) = write_error {
+        return Err(e.into());
+    }
+    if !finished {
+        return Err(too_large(rel.display().to_string()));
+    }
+    *budget -= copied;
+    if let Some(t) = modified {
+        file.set_modified(t)?;
+    }
+    drop(file);
+    clear_readonly(&path)?;
+    Ok(())
+}
+
+/// Unlike UnRAR's own extraction, entries are streamed into files Pitlane creates at
+/// the validated path: UnRAR never creates files, folders or links itself.
 fn unpack_rar(
     source: &Path,
     dest: &Path,
     limits: Limits,
     progress: &dyn Fn(u32, u32),
 ) -> Result<(), ModFailure> {
-    let listing = unrar_ng::Archive::new(source)
-        .open_for_listing()
-        .map_err(|e| rar_failure(source, e))?;
+    let failure = |e| rar_failure(source, e);
+    let mut listing = rar::Archive::open(source, rar::Mode::List).map_err(failure)?;
     let mut entries = Vec::new();
-    for header in listing {
-        let header = header.map_err(|e| rar_failure(source, e))?;
-        if header.is_encrypted() {
-            return Err(encrypted(source));
-        }
-        if header.is_split() {
-            return Err(ModFailure::new(
-                ModErrorCode::Unsupported,
-                format!("{} (multi-part RAR)", source.display()),
-            ));
-        }
-        entries.push(Entry {
-            path: safe_relative(&header.filename.to_string_lossy())?,
-            size: header.unpacked_size,
-            dir: header.is_directory(),
-        });
+    while let Some(header) = listing.next().map_err(failure)? {
+        entries.push(rar_entry(source, &header)?.0);
+        listing.skip().map_err(failure)?;
     }
+    drop(listing);
     let total = check_limits(&entries, limits)?;
     let mut budget = limits.max_bytes;
     let mut done = 0;
     progress(0, total);
-    let mut archive = unrar_ng::Archive::new(source)
-        .open_for_processing()
-        .map_err(|e| rar_failure(source, e))?;
-    while let Some(header) = archive.read_header().map_err(|e| rar_failure(source, e))? {
-        let (name, is_dir, file_time) = {
-            let e = header.entry();
-            (
-                e.filename.to_string_lossy().into_owned(),
-                e.is_directory(),
-                e.file_time,
-            )
-        };
-        let rel = safe_relative(&name)?;
-        if rel.as_os_str().is_empty() || is_dir {
-            if !rel.as_os_str().is_empty() {
-                std::fs::create_dir_all(dest.join(&rel))?;
+    let mut archive = rar::Archive::open(source, rar::Mode::Read).map_err(failure)?;
+    while let Some(header) = archive.next().map_err(failure)? {
+        let (entry, copy_of) = rar_entry(source, &header)?;
+        if entry.path.as_os_str().is_empty() || entry.dir {
+            if !entry.path.as_os_str().is_empty() {
+                std::fs::create_dir_all(dest.join(&entry.path))?;
             }
-            archive = header.skip().map_err(|e| rar_failure(source, e))?;
+            archive.skip().map_err(failure)?;
             continue;
         }
-        let path = dest.join(&rel);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
+        // The archive is opened twice; never write more files than the listing allowed,
+        // even if it changed in between.
+        if done >= total {
+            return Err(too_large(format!("{} files", done + 1)));
         }
-        // Extract relative to `dest` so UnRAR resolves link targets inside it.
-        archive = header
-            .extract_with_base(dest)
-            .map_err(|e| rar_failure(source, e))?;
-        reject_links(&path, &rel)?;
-        clear_readonly(&path)?;
-        let size = std::fs::metadata(&path)?.len();
-        if size > budget {
-            return Err(too_large(rel.display().to_string()));
-        }
-        budget -= size;
-        if let Some(t) = dos_time((file_time >> 16) as u16, file_time as u16) {
-            File::options().write(true).open(&path)?.set_modified(t)?;
+        let file_time = header.file_time;
+        let modified = dos_time((file_time >> 16) as u16, file_time as u16);
+        match copy_of {
+            Some(target) => {
+                archive.skip().map_err(failure)?;
+                // Only a file unpacked earlier from this archive may be copied.
+                let from = dest.join(&target);
+                if !std::fs::symlink_metadata(&from).is_ok_and(|m| m.is_file()) {
+                    return Err(ModFailure::new(
+                        ModErrorCode::UnsafePath,
+                        entry.path.display().to_string(),
+                    ));
+                }
+                // A copy onto itself is already in place; creating it would truncate it.
+                if !same_rel_path(&target, &entry.path) {
+                    let mut reader = File::open(&from)?;
+                    write_file(dest, &entry.path, &mut reader, &mut budget, modified)?;
+                }
+            }
+            None => write_rar_file(
+                &mut archive,
+                source,
+                dest,
+                &entry.path,
+                &mut budget,
+                modified,
+            )?,
         }
         done += 1;
         progress(done, total);
@@ -716,7 +775,8 @@ mod tests {
         )
         .unwrap();
         let out = tmp.path().join("out");
-        assert!(unpack(&archive, &out, Limits::default(), &|_, _| {}).is_err());
+        let err = unpack(&archive, &out, Limits::default(), &|_, _| {}).unwrap_err();
+        assert_eq!(err.code, ModErrorCode::UnsafePath, "{}", err.detail);
         assert_eq!(read(&outside), "keep");
         assert!(
             !std::fs::metadata(&outside)
@@ -724,6 +784,229 @@ mod tests {
                 .permissions()
                 .readonly()
         );
+    }
+
+    #[test]
+    fn rar_links_are_rejected_before_anything_is_written() {
+        for kind in [1, 2, 3, 4] {
+            let tmp = tempfile::tempdir().unwrap();
+            let archive = tmp.path().join("link.rar");
+            std::fs::write(
+                &archive,
+                mods::rar5_custom(&[
+                    ("a.txt", b"data", 0x20, None),
+                    ("link", b"", 0x20, Some((kind, "a.txt"))),
+                ]),
+            )
+            .unwrap();
+            let out = tmp.path().join("out");
+            let err = unpack(&archive, &out, Limits::default(), &|_, _| {}).unwrap_err();
+            assert_eq!(err.code, ModErrorCode::UnsafePath, "type {kind}");
+            assert_eq!(err.detail, "link", "type {kind}");
+            assert!(!out.join("a.txt").exists(), "type {kind}");
+            assert!(!out.join("link").exists(), "type {kind}");
+        }
+    }
+
+    #[test]
+    fn rar_names_that_are_not_valid_unicode_are_rejected() {
+        // UTF-8-encoded surrogate: UnRAR decodes it to a lone UTF-16 surrogate, a name
+        // that cannot be written back unchanged.
+        let tmp = tempfile::tempdir().unwrap();
+        let archive = tmp.path().join("names.rar");
+        std::fs::write(
+            &archive,
+            mods::rar5_raw(&[
+                (b"ok.txt", b"ok", 0x20, None),
+                (b"bad\xed\xa0\x80.txt", b"x", 0x20, None),
+            ]),
+        )
+        .unwrap();
+        let out = tmp.path().join("out");
+        let err = unpack(&archive, &out, Limits::default(), &|_, _| {}).unwrap_err();
+        assert_eq!(err.code, ModErrorCode::UnsafePath, "{}", err.detail);
+        assert_eq!(err.detail, "bad\u{FFFD}.txt");
+        assert!(!out.join("ok.txt").exists());
+    }
+
+    #[test]
+    fn rar_names_with_invalid_utf8_stay_inside_the_destination() {
+        // UnRAR cuts a name at its first invalid UTF-8 byte; the shortened name is what
+        // gets validated and written, so it still lands inside the destination.
+        let tmp = tempfile::tempdir().unwrap();
+        let archive = tmp.path().join("names.rar");
+        std::fs::write(
+            &archive,
+            mods::rar5_raw(&[(b"dir/bad\xff../../x", b"x", 0x20, None)]),
+        )
+        .unwrap();
+        let out = tmp.path().join("out");
+        unpack(&archive, &out, Limits::default(), &|_, _| {}).unwrap();
+        assert_eq!(read(&out.join("dir/bad")), "x");
+        assert!(!tmp.path().join("x").exists());
+    }
+
+    #[test]
+    fn rar_file_copies_duplicate_an_earlier_entry() {
+        let tmp = tempfile::tempdir().unwrap();
+        let archive = tmp.path().join("copy.rar");
+        std::fs::write(
+            &archive,
+            mods::rar5_custom(&[
+                ("skins/a/livery.png", b"png", 0x20, None),
+                (
+                    "skins/b/livery.png",
+                    b"",
+                    0x20,
+                    Some((5, "skins/a/livery.png")),
+                ),
+            ]),
+        )
+        .unwrap();
+        let out = tmp.path().join("out");
+        let calls = RefCell::new(Vec::new());
+        unpack(&archive, &out, Limits::default(), &|d, t| {
+            calls.borrow_mut().push((d, t))
+        })
+        .unwrap();
+        assert_eq!(read(&out.join("skins/b/livery.png")), "png");
+        assert_eq!(read(&out.join("skins/a/livery.png")), "png");
+        assert_eq!(calls.into_inner().last(), Some(&(2, 2)));
+    }
+
+    #[test]
+    fn rar_file_copies_must_point_at_an_unpacked_file_inside() {
+        for target in ["../outside.txt", "missing.txt", "dir"] {
+            let tmp = tempfile::tempdir().unwrap();
+            std::fs::write(tmp.path().join("outside.txt"), "keep").unwrap();
+            let archive = tmp.path().join("copy.rar");
+            std::fs::write(
+                &archive,
+                mods::rar5_custom(&[
+                    ("dir/a.txt", b"a", 0x20, None),
+                    ("b.txt", b"", 0x20, Some((5, target))),
+                ]),
+            )
+            .unwrap();
+            let out = tmp.path().join("out");
+            let err = unpack(&archive, &out, Limits::default(), &|_, _| {}).unwrap_err();
+            assert_eq!(err.code, ModErrorCode::UnsafePath, "{target:?}");
+            assert_eq!(err.detail, "b.txt", "{target:?}");
+            assert!(!out.join("b.txt").exists(), "{target:?}");
+        }
+    }
+
+    #[test]
+    fn rar_file_copies_onto_themselves_keep_the_data() {
+        let names: &[&str] = if cfg!(windows) {
+            &["a.txt", "A.txt"]
+        } else {
+            &["a.txt"]
+        };
+        for &copy_name in names {
+            let tmp = tempfile::tempdir().unwrap();
+            let archive = tmp.path().join("self.rar");
+            std::fs::write(
+                &archive,
+                mods::rar5_custom(&[
+                    ("a.txt", b"data", 0x20, None),
+                    (copy_name, b"", 0x20, Some((5, "a.txt"))),
+                ]),
+            )
+            .unwrap();
+            let out = tmp.path().join("out");
+            unpack(&archive, &out, Limits::default(), &|_, _| {}).unwrap();
+            assert_eq!(read(&out.join("a.txt")), "data", "{copy_name}");
+        }
+    }
+
+    #[test]
+    fn rar_file_count_is_rechecked_when_the_archive_changes_between_passes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let archive = tmp.path().join("swap.rar");
+        std::fs::write(&archive, mods::rar5_stored(&[("a.bin", b"a")])).unwrap();
+        let out = tmp.path().join("out");
+        let one = Limits {
+            max_bytes: 10_000,
+            max_files: 1,
+        };
+        // The listing pass sees one file; the archive grows before it is read again.
+        let err = unpack(&archive, &out, one, &|done, _| {
+            if done == 0 {
+                std::fs::write(
+                    &archive,
+                    mods::rar5_stored(&[("a.bin", b"a"), ("b.bin", b"b"), ("c.bin", b"c")]),
+                )
+                .unwrap();
+            }
+        })
+        .unwrap_err();
+        assert_eq!(err.code, ModErrorCode::TooLarge, "{}", err.detail);
+        assert!(!out.join("b.bin").exists());
+        assert!(!out.join("c.bin").exists());
+    }
+
+    #[test]
+    fn rar_streaming_stops_at_the_byte_budget() {
+        // The budget holds even if a header understates the size: nothing past the
+        // remaining budget reaches the disk.
+        let tmp = tempfile::tempdir().unwrap();
+        let archive = tmp.path().join("big.rar");
+        std::fs::write(&archive, mods::rar5_stored(&[("big.bin", &[1u8; 200_000])])).unwrap();
+        let out = tmp.path().join("out");
+        let mut reader = rar::Archive::open(&archive, rar::Mode::Read).unwrap();
+        reader.next().unwrap().unwrap();
+        let mut budget = 1000;
+        let err = write_rar_file(
+            &mut reader,
+            &archive,
+            &out,
+            Path::new("big.bin"),
+            &mut budget,
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(err.code, ModErrorCode::TooLarge);
+        assert_eq!(err.detail, "big.bin");
+        assert!(std::fs::metadata(out.join("big.bin")).unwrap().len() <= 1000);
+        assert_eq!(budget, 1000);
+
+        let mut reader = rar::Archive::open(&archive, rar::Mode::Read).unwrap();
+        reader.next().unwrap().unwrap();
+        let mut budget = 200_000;
+        write_rar_file(
+            &mut reader,
+            &archive,
+            &out,
+            Path::new("big.bin"),
+            &mut budget,
+            None,
+        )
+        .unwrap();
+        assert_eq!(budget, 0);
+        assert_eq!(
+            std::fs::metadata(out.join("big.bin")).unwrap().len(),
+            200_000
+        );
+    }
+
+    #[test]
+    fn rar_size_limit_is_checked_before_writing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let archive = tmp.path().join("big.rar");
+        std::fs::write(
+            &archive,
+            mods::rar5_stored(&[("a.bin", &[0u8; 600]), ("b.bin", &[0u8; 600])]),
+        )
+        .unwrap();
+        let out = tmp.path().join("out");
+        let small = Limits {
+            max_bytes: 1000,
+            max_files: 10,
+        };
+        let err = unpack(&archive, &out, small, &|_, _| {}).unwrap_err();
+        assert_eq!(err.code, ModErrorCode::TooLarge);
+        assert!(!out.join("a.bin").exists());
     }
 
     #[test]

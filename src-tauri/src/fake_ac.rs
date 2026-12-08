@@ -361,6 +361,18 @@ pub mod mods {
 
     /// Like [`rar5_stored`], with explicit attributes and optional redirection records.
     pub fn rar5_custom(files: &[RarEntry]) -> Vec<u8> {
+        let raw: Vec<RawRarEntry> = files
+            .iter()
+            .map(|(n, d, a, r)| (n.as_bytes(), *d, *a, *r))
+            .collect();
+        rar5_raw(&raw)
+    }
+
+    /// One entry of [`rar5_raw`]: like [`RarEntry`], with the name as raw bytes.
+    pub type RawRarEntry<'a> = (&'a [u8], &'a [u8], u64, Option<(u64, &'a str)>);
+
+    /// Like [`rar5_custom`], with names as raw bytes (for names that are not UTF-8).
+    pub fn rar5_raw(files: &[RawRarEntry]) -> Vec<u8> {
         let mut out = b"Rar!\x1a\x07\x01\x00".to_vec();
         rar_block(&[1, 0, 0], &mut out); // main archive header
         for (name, data, attrs, redirect) in files {
@@ -389,7 +401,7 @@ pub mod mods {
             vint(0, &mut body); // compression: store
             vint(0, &mut body); // host OS: Windows
             vint(name.len() as u64, &mut body);
-            body.extend_from_slice(name.as_bytes());
+            body.extend_from_slice(name);
             body.extend_from_slice(&extra);
             rar_block(&body, &mut out);
             out.extend_from_slice(data);

@@ -3133,6 +3133,8 @@ dependencies = [
  "tokio",
  "trash",
  "unrar-ng",
+ "unrar-ng-sys",
+ "widestring",
  "windows-sys 0.61.2",
  "winreg",
  "zip",
