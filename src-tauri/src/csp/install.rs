@@ -9,6 +9,9 @@
 //! - Snapshots the previous CSP (or stock state) into `%APPDATA%\Pitlane\backups\csp\<id>\`
 //!   before replacing anything; swaps via same-volume temp siblings with automatic rollback
 //!   on failure.
+//! - Installing over an existing `extension/` is an overlay: files the new CSP ships replace
+//!   their old versions, while everything else already in `extension/` (Pure/Sol weather,
+//!   Lua apps, custom track/car configs) is preserved.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -141,6 +144,46 @@ fn move_file_or_copy(src: &Path, dst: &Path) -> io::Result<()> {
         }
         Err(e) => Err(e),
     }
+}
+
+/// Copies every file from `old` into `new` that `new` does not already contain, recursing into
+/// directories present on both sides. Files shipped by the new CSP win over same-named old
+/// ones; everything else (Pure/Sol weather scripts, Lua apps, custom track/car configs, ...) is
+/// carried over so a CSP install behaves like an overlay instead of wiping `extension/`.
+/// Symbolic links and junctions are skipped. `old` is only read, so it stays usable for rollback.
+fn merge_missing(old: &Path, new: &Path) -> io::Result<()> {
+    for entry in std::fs::read_dir(old).map_err(|e| with_path(e, old))? {
+        let entry = entry.map_err(|e| with_path(e, old))?;
+        let ty = entry.file_type().map_err(|e| with_path(e, &entry.path()))?;
+        if ty.is_symlink() {
+            continue;
+        }
+        let to = new.join(entry.file_name());
+        if ty.is_dir() {
+            match std::fs::symlink_metadata(&to) {
+                Ok(m) if m.is_dir() => merge_missing(&entry.path(), &to)?,
+                Ok(_) => {} // the new CSP ships a file here; keep it
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    copy_dir(&entry.path(), &to).map_err(|e| with_path(e, &entry.path()))?
+                }
+                Err(e) => return Err(with_path(e, &to)),
+            }
+        } else {
+            match std::fs::symlink_metadata(&to) {
+                Ok(_) => {} // the new CSP ships this path; keep the new version
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    std::fs::copy(entry.path(), &to).map_err(|e| with_path(e, &entry.path()))?;
+                }
+                Err(e) => return Err(with_path(e, &to)),
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Adds the offending path to an I/O error so a locked add-on file can be found from the message.
+fn with_path(e: io::Error, path: &Path) -> io::Error {
+    io::Error::new(e.kind(), format!("{}: {e}", path.display()))
 }
 
 fn move_dir_checked(src: &Path, dst: &Path) -> io::Result<()> {
@@ -433,6 +476,12 @@ pub fn install_from_zip(
         let moved = (|| -> io::Result<()> {
             move_file_or_copy(&csp_root.join(DWRITE_DLL), &ac_root.join(DWRITE_DLL))?;
             move_dir_checked(&csp_root.join(EXTENSION_DIR), &ac_root.join(EXTENSION_DIR))?;
+            // Overlay semantics: keep add-ons (Pure/Sol, Lua apps, custom configs) that the
+            // previous `extension/` held. The parked copy is only read, so a failure here
+            // still rolls back cleanly.
+            if let Some(old_ext) = parked.extension.as_deref() {
+                merge_missing(old_ext, &ac_root.join(EXTENSION_DIR))?;
+            }
             Ok(())
         })();
 
@@ -672,6 +721,98 @@ mod tests {
         assert!(!back_to_stock.enabled);
         assert!(!ac.root.join(DWRITE_DLL).exists());
         assert!(!ac.root.join(EXTENSION_DIR).exists());
+    }
+
+    #[test]
+    fn update_preserves_user_addons_and_replaces_csp_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ac = FakeAc::create(&tmp.path().join("ac")).unwrap();
+        let staging = tmp.path().join("tmp");
+        let backups = tmp.path().join("backups/csp");
+
+        let zip_v1 = tmp.path().join("csp-0.2.11.zip");
+        let zip_v2 = tmp.path().join("csp-0.3.1.zip");
+        make_csp_zip(&zip_v1, "", "0.2.11", 3462);
+        make_csp_zip(&zip_v2, "", "0.3.1", 4100);
+        install_from_zip(&ac.root, &zip_v1, &staging, &backups).unwrap();
+
+        // User add-ons living inside `extension/`.
+        let ext = ac.root.join(EXTENSION_DIR);
+        let addons = [
+            ("weather/sol/sol.lua", b"sol".as_slice()),
+            ("lua/my_app/app.lua", b"lua-app"),
+            ("config/tracks/loaded/monza.ini", b"track-cfg"),
+            ("config/cars/loaded/car.ini", b"car-cfg"),
+        ];
+        for (rel, bytes) in addons {
+            let p = ext.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, bytes).unwrap();
+        }
+
+        let info = install_from_zip(&ac.root, &zip_v2, &staging, &backups).unwrap();
+        assert_eq!(info.version.as_deref(), Some("0.3.1"));
+        assert_eq!(info.build, Some(4100));
+        for (rel, bytes) in addons {
+            assert_eq!(std::fs::read(ext.join(rel)).unwrap(), bytes, "{rel}");
+        }
+        // The new CSP's own file won over the old copy.
+        let manifest = std::fs::read_to_string(ext.join("config/data_manifest.ini")).unwrap();
+        assert!(manifest.contains("0.3.1"), "{manifest}");
+        // No parked leftovers.
+        let leftovers: Vec<_> = std::fs::read_dir(&ac.root)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains(".pitlane-old-"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+        // The pre-update snapshot still holds the add-ons for rollback.
+        let snap = info
+            .backups
+            .iter()
+            .find(|b| b.version.as_deref() == Some("0.2.11"))
+            .unwrap();
+        let rolled = rollback(&ac.root, &backups, &snap.id).unwrap();
+        assert_eq!(rolled.version.as_deref(), Some("0.2.11"));
+        assert_eq!(
+            std::fs::read(ext.join("weather/sol/sol.lua")).unwrap(),
+            b"sol"
+        );
+    }
+
+    #[test]
+    fn merge_missing_keeps_new_files_and_adds_only_absent_ones() {
+        let tmp = tempfile::tempdir().unwrap();
+        let old = tmp.path().join("old");
+        let new = tmp.path().join("new");
+        for (root, rel, bytes) in [
+            (&old, "a/shared.txt", "old-shared"),
+            (&old, "a/only_old.txt", "only-old"),
+            (&old, "b/deep/only_old.txt", "deep"),
+            (&old, "clash", "old-file-where-new-has-dir"),
+            (&old, "clash2/inner.txt", "old-dir-where-new-has-file"),
+            (&new, "clash2", "new-file"),
+            (&new, "a/shared.txt", "new-shared"),
+            (&new, "a/only_new.txt", "only-new"),
+            (&new, "clash/inner.txt", "new-dir"),
+        ] {
+            let p = root.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, bytes).unwrap();
+        }
+        merge_missing(&old, &new).unwrap();
+        let read = |rel: &str| std::fs::read_to_string(new.join(rel)).unwrap();
+        assert_eq!(read("a/shared.txt"), "new-shared");
+        assert_eq!(read("a/only_new.txt"), "only-new");
+        assert_eq!(read("a/only_old.txt"), "only-old");
+        assert_eq!(read("b/deep/only_old.txt"), "deep");
+        assert_eq!(read("clash/inner.txt"), "new-dir");
+        assert_eq!(read("clash2"), "new-file");
+        // The old tree is untouched.
+        assert_eq!(
+            std::fs::read_to_string(old.join("a/shared.txt")).unwrap(),
+            "old-shared"
+        );
     }
 
     #[test]
