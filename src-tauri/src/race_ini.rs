@@ -195,7 +195,7 @@ pub fn race_ini(input: &RaceIniInput) -> IniDoc {
     ini.set("GROOVE", "MAX_LAPS", max_laps);
     ini.set("GROOVE", "STARTING_LAPS", starting_laps);
 
-    ini.set("LAP_INVALIDATOR", "ALLOWED_TYRES_OUT", -1);
+    ini.set("LAP_INVALIDATOR", "ALLOWED_TYRES_OUT", 2);
     ini.set("OPTIONS", "USE_MPH", 0);
     ini.set("REPLAY", "FILENAME", "");
     ini.set("REPLAY", "ACTIVE", 0);
@@ -395,7 +395,7 @@ MAX_LAPS=30
 STARTING_LAPS=0
 
 [LAP_INVALIDATOR]
-ALLOWED_TYRES_OUT=-1
+ALLOWED_TYRES_OUT=2
 
 [OPTIONS]
 USE_MPH=0

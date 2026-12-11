@@ -131,11 +131,16 @@ pub fn run_session(ctx: &SessionContext, prepared: Prepared) {
             }
         }
         Ok(clean_exit) => {
-            let summary = launcher::read_result(&prepared.docs, started, prepared.setup.mode)
-                .unwrap_or_else(|e| {
-                    log::warn!("cannot read race results: {e}");
-                    None
-                });
+            let summary = launcher::read_result(
+                &prepared.docs,
+                started,
+                prepared.setup.mode,
+                prepared.local_driver.as_deref(),
+            )
+            .unwrap_or_else(|e| {
+                log::warn!("cannot read race results: {e}");
+                None
+            });
             if !clean_exit {
                 log::warn!("the game exited with an error code");
             }

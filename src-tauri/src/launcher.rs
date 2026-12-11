@@ -31,6 +31,9 @@ pub struct Prepared {
     pub car_name: String,
     pub track_name: String,
     pub record_history: bool,
+    /// Name the local driver joined an online server with; used to find their
+    /// slot in `race_out.json`. `None` offline (the player is always car 0).
+    pub local_driver: Option<String>,
 }
 
 pub fn opponent_limit(pitboxes: Option<&str>) -> u32 {
@@ -158,6 +161,7 @@ pub fn prepare(
         track_name: track.summary.name,
         setup,
         record_history: true,
+        local_driver: None,
     })
 }
 
@@ -225,6 +229,7 @@ pub fn prepare_online(
         car_name: car.summary.name,
         track_name: track.summary.name,
         record_history: false,
+        local_driver: Some(driver_name.to_string()),
     })
 }
 
@@ -270,6 +275,7 @@ pub fn read_result(
     docs: &AcDocs,
     started: SystemTime,
     mode: DriveMode,
+    local_driver: Option<&str>,
 ) -> Result<Option<SessionSummary>, AppError> {
     let path = docs.race_out();
     let Ok(meta) = std::fs::metadata(&path) else {
@@ -285,7 +291,16 @@ pub fn read_result(
         return Ok(None);
     }
     let out = race_out::parse(&std::fs::read(&path)?)?;
-    Ok(race_out::summarize(&out, mode))
+    // Online, the player's slot is assigned by the server: never fall back to
+    // slot 0, which belongs to another driver.
+    let car = match local_driver {
+        None => 0,
+        Some(name) => match race_out::local_car(&out, name) {
+            Some(car) => car,
+            None => return Ok(None),
+        },
+    };
+    Ok(race_out::summarize(&out, mode, car))
 }
 
 pub fn log_tail(docs: &AcDocs, lines: usize) -> Vec<String> {
@@ -580,7 +595,7 @@ mod tests {
     fn read_result_ignores_missing_and_stale_files() {
         let e = env();
         assert_eq!(
-            read_result(&e.docs, SystemTime::now(), DriveMode::Practice).unwrap(),
+            read_result(&e.docs, SystemTime::now(), DriveMode::Practice, None).unwrap(),
             None
         );
         std::fs::create_dir_all(e.docs.out_dir()).unwrap();
@@ -590,13 +605,37 @@ mod tests {
             r#"{"players":[{"name":"P"}],"sessions":[{"type":1,"laps":[{"lap":0,"car":0,"time":99000}]}]}"#,
         )
         .unwrap();
-        let fresh = read_result(&e.docs, before, DriveMode::Practice)
+        let fresh = read_result(&e.docs, before, DriveMode::Practice, None)
             .unwrap()
             .unwrap();
         assert_eq!(fresh.best_lap_ms, Some(99000));
         let later = SystemTime::now() + Duration::from_secs(3600);
         assert_eq!(
-            read_result(&e.docs, later, DriveMode::Practice).unwrap(),
+            read_result(&e.docs, later, DriveMode::Practice, None).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn read_result_online_uses_the_local_drivers_slot() {
+        let e = env();
+        std::fs::create_dir_all(e.docs.out_dir()).unwrap();
+        let before = SystemTime::now() - Duration::from_secs(5);
+        std::fs::write(
+            e.docs.race_out(),
+            r#"{"players":[{"name":"Other"},{"name":"Me"}],"sessions":[{"type":3,"laps":[
+                {"lap":0,"car":0,"time":70000},{"lap":0,"car":1,"time":90000}
+            ],"raceResult":[0,1]}]}"#,
+        )
+        .unwrap();
+        let mine = read_result(&e.docs, before, DriveMode::Race, Some("Me"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(mine.best_lap_ms, Some(90000));
+        assert_eq!(mine.position, Some(2));
+        // An unknown driver must not be handed slot 0's laps.
+        assert_eq!(
+            read_result(&e.docs, before, DriveMode::Race, Some("Nobody")).unwrap(),
             None
         );
     }
@@ -638,6 +677,7 @@ mod tests {
         )
         .unwrap();
         assert!(!p.record_history);
+        assert!(p.local_driver.is_some());
         assert_eq!(p.race_ini.get("REMOTE", "ACTIVE"), Some("1"));
         assert_eq!(p.race_ini.get("REMOTE", "SERVER_IP"), Some("127.0.0.1"));
         assert_eq!(p.race_ini.get("REMOTE", "GUID"), Some("76561198000000001"));
