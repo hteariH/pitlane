@@ -152,9 +152,9 @@ fn move_file_or_copy(src: &Path, dst: &Path) -> io::Result<()> {
 /// carried over so a CSP install behaves like an overlay instead of wiping `extension/`.
 /// Symbolic links and junctions are skipped. `old` is only read, so it stays usable for rollback.
 fn merge_missing(old: &Path, new: &Path) -> io::Result<()> {
-    for entry in std::fs::read_dir(old)? {
-        let entry = entry?;
-        let ty = entry.file_type()?;
+    for entry in std::fs::read_dir(old).map_err(|e| with_path(e, old))? {
+        let entry = entry.map_err(|e| with_path(e, old))?;
+        let ty = entry.file_type().map_err(|e| with_path(e, &entry.path()))?;
         if ty.is_symlink() {
             continue;
         }
@@ -163,20 +163,27 @@ fn merge_missing(old: &Path, new: &Path) -> io::Result<()> {
             match std::fs::symlink_metadata(&to) {
                 Ok(m) if m.is_dir() => merge_missing(&entry.path(), &to)?,
                 Ok(_) => {} // the new CSP ships a file here; keep it
-                Err(e) if e.kind() == io::ErrorKind::NotFound => copy_dir(&entry.path(), &to)?,
-                Err(e) => return Err(e),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    copy_dir(&entry.path(), &to).map_err(|e| with_path(e, &entry.path()))?
+                }
+                Err(e) => return Err(with_path(e, &to)),
             }
         } else {
             match std::fs::symlink_metadata(&to) {
                 Ok(_) => {} // the new CSP ships this path; keep the new version
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                    std::fs::copy(entry.path(), &to)?;
+                    std::fs::copy(entry.path(), &to).map_err(|e| with_path(e, &entry.path()))?;
                 }
-                Err(e) => return Err(e),
+                Err(e) => return Err(with_path(e, &to)),
             }
         }
     }
     Ok(())
+}
+
+/// Adds the offending path to an I/O error so a locked add-on file can be found from the message.
+fn with_path(e: io::Error, path: &Path) -> io::Error {
+    io::Error::new(e.kind(), format!("{}: {e}", path.display()))
 }
 
 fn move_dir_checked(src: &Path, dst: &Path) -> io::Result<()> {
@@ -783,6 +790,8 @@ mod tests {
             (&old, "a/only_old.txt", "only-old"),
             (&old, "b/deep/only_old.txt", "deep"),
             (&old, "clash", "old-file-where-new-has-dir"),
+            (&old, "clash2/inner.txt", "old-dir-where-new-has-file"),
+            (&new, "clash2", "new-file"),
             (&new, "a/shared.txt", "new-shared"),
             (&new, "a/only_new.txt", "only-new"),
             (&new, "clash/inner.txt", "new-dir"),
@@ -798,6 +807,7 @@ mod tests {
         assert_eq!(read("a/only_old.txt"), "only-old");
         assert_eq!(read("b/deep/only_old.txt"), "deep");
         assert_eq!(read("clash/inner.txt"), "new-dir");
+        assert_eq!(read("clash2"), "new-file");
         // The old tree is untouched.
         assert_eq!(
             std::fs::read_to_string(old.join("a/shared.txt")).unwrap(),
