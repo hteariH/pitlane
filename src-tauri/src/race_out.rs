@@ -114,15 +114,54 @@ pub fn parse(bytes: &[u8]) -> Result<RaceOut, AppError> {
 
 /// Finds the entry-list slot of the local driver by name. Online servers
 /// assign slots, so the local player is rarely car 0.
+///
+/// An exact match wins over a case-insensitive one. The name is also compared
+/// in the form it takes when AC wrote it in an ANSI code page (e.g. CP1251 on
+/// a Ukrainian locale) and [`parse`] read it back as Windows-1252. If the best
+/// match is ambiguous, `None` is returned rather than another driver's slot.
 pub fn local_car(out: &RaceOut, driver_name: &str) -> Option<u32> {
     let wanted = driver_name.trim();
     if wanted.is_empty() {
         return None;
     }
-    out.players
-        .iter()
-        .position(|p| p.name.trim().eq_ignore_ascii_case(wanted))
-        .and_then(|i| u32::try_from(i).ok())
+    let variants = name_variants(wanted);
+    let pick = |matches: &dyn Fn(&str, &str) -> bool| -> Option<Option<usize>> {
+        let mut found = out
+            .players
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| variants.iter().any(|v| matches(p.name.trim(), v)))
+            .map(|(i, _)| i);
+        let first = found.next()?;
+        Some(if found.next().is_some() {
+            None
+        } else {
+            Some(first)
+        })
+    };
+    let exact = pick(&|a, b| a == b);
+    let slot = match exact {
+        Some(slot) => slot,
+        None => pick(&|a, b| a.eq_ignore_ascii_case(b)).flatten(),
+    };
+    slot.and_then(|i| u32::try_from(i).ok())
+}
+
+/// `name` plus the mojibake it becomes when written in a legacy ANSI code page
+/// and decoded as Windows-1252 (the fallback in `lenient_json`).
+fn name_variants(name: &str) -> Vec<String> {
+    let mut out = vec![name.to_string()];
+    for enc in [encoding_rs::WINDOWS_1251, encoding_rs::WINDOWS_1250] {
+        let (bytes, _, unmappable) = enc.encode(name);
+        if unmappable {
+            continue;
+        }
+        let decoded = encoding_rs::WINDOWS_1252.decode(&bytes).0.into_owned();
+        if !out.contains(&decoded) {
+            out.push(decoded);
+        }
+    }
+    out
 }
 
 fn positive_ms(time: i64) -> Option<u32> {
@@ -287,10 +326,39 @@ mod tests {
         assert_eq!(local_car(&out, "bob"), Some(1));
         assert_eq!(local_car(&out, "Nobody"), None);
         assert_eq!(local_car(&out, "  "), None);
+        assert_eq!(local_car(&out, "Carol"), Some(2));
         let s = summarize(&out, DriveMode::Race, 1).unwrap();
         assert_eq!(s.best_lap_ms, Some(74000));
         assert_eq!(s.laps.len(), 2);
         assert_eq!(s.position, Some(3));
         assert_eq!(s.cars, 3);
+    }
+
+    #[test]
+    fn local_car_prefers_exact_match_and_refuses_ambiguity() {
+        let out = parse(br#"{"players":[{"name":"bob"},{"name":"Bob"},{"name":"Eve"},{"name":"eve"},{"name":"EVE"}]}"#)
+            .unwrap();
+        assert_eq!(local_car(&out, "Bob"), Some(1));
+        assert_eq!(local_car(&out, "bob"), Some(0));
+        // No exact match and several case-insensitive ones: do not guess.
+        assert_eq!(local_car(&out, "BOB"), None);
+        let dup = parse(br#"{"players":[{"name":"Sam"},{"name":"Sam"}]}"#).unwrap();
+        assert_eq!(local_car(&dup, "Sam"), None);
+    }
+
+    #[test]
+    fn local_car_matches_cp1251_names_read_back_as_1252() {
+        let (name_bytes, _, _) = encoding_rs::WINDOWS_1251.encode("Олексій");
+        let mut json = br#"{"players":[{"name":"Other"},{"name":""#.to_vec();
+        json.extend_from_slice(&name_bytes);
+        json.extend_from_slice(
+            br#""}],"sessions":[{"type":1,"laps":[{"lap":0,"car":1,"time":81000}]}]}"#,
+        );
+        let out = parse(&json).unwrap();
+        assert_eq!(local_car(&out, "Олексій"), Some(1));
+        assert_eq!(
+            summarize(&out, DriveMode::Practice, 1).unwrap().best_lap_ms,
+            Some(81000)
+        );
     }
 }

@@ -297,7 +297,13 @@ pub fn read_result(
         None => 0,
         Some(name) => match race_out::local_car(&out, name) {
             Some(car) => car,
-            None => return Ok(None),
+            None => {
+                log::info!(
+                    "race_out.json: local driver not found (or ambiguous) among {} entries; no summary",
+                    out.players.len()
+                );
+                return Ok(None);
+            }
         },
     };
     Ok(race_out::summarize(&out, mode, car))
