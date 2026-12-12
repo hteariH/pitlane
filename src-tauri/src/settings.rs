@@ -56,17 +56,16 @@ pub fn load(conn: &Connection) -> Result<Settings, AppError> {
         read_field(obj, "theme", &mut settings.theme);
         read_field(obj, "acRoot", &mut settings.ac_root);
         read_field(obj, "lobbyUrl", &mut settings.lobby_url);
-        if obj.contains_key("onboardingCompleted") {
-            read_field(
-                obj,
-                "onboardingCompleted",
-                &mut settings.onboarding_completed,
-            );
-        } else {
-            // Settings saved before this flag existed: whoever already picked a game
-            // folder has been through setup.
-            settings.onboarding_completed = settings.ac_root.is_some();
-        }
+        // Settings saved before this flag existed (or with an unreadable value): whoever
+        // already picked a game folder has been through setup.
+        settings.onboarding_completed = match obj.get("onboardingCompleted") {
+            Some(serde_json::Value::Bool(done)) => *done,
+            Some(other) => {
+                log::warn!("ignoring invalid setting onboardingCompleted: {other}");
+                settings.ac_root.is_some()
+            }
+            None => settings.ac_root.is_some(),
+        };
         settings.lobby_url = settings
             .lobby_url
             .map(|s| s.trim().to_string())
@@ -234,6 +233,20 @@ mod tests {
             r#"{"acRoot":"D:\\AC","onboardingCompleted":false}"#,
         )
         .unwrap();
+        assert!(!load(&conn).unwrap().onboarding_completed);
+    }
+
+    #[test]
+    fn invalid_flag_falls_back_to_the_legacy_rule() {
+        let conn = open_in_memory().unwrap();
+        kv_set(
+            &conn,
+            "settings",
+            r#"{"acRoot":"D:\\AC","onboardingCompleted":null}"#,
+        )
+        .unwrap();
+        assert!(load(&conn).unwrap().onboarding_completed);
+        kv_set(&conn, "settings", r#"{"onboardingCompleted":"yes"}"#).unwrap();
         assert!(!load(&conn).unwrap().onboarding_completed);
     }
 }
