@@ -4,6 +4,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { api } from "../lib/api";
+import { settingsKey } from "../lib/settings";
 import { mockBackend } from "../test/backend";
 import { GameFolderPicker } from "./GameFolderPicker";
 
@@ -40,13 +41,67 @@ describe("GameFolderPicker", () => {
     expect(await screen.findByText(/was not found automatically/)).toBeInTheDocument();
   });
 
-  it("browses for a folder and shows a validation problem", async () => {
-    vi.mocked(open).mockResolvedValue("E:\\Wrong");
-    const backend = mockBackend({}, { rootCheck: { "E:\\Wrong": "missingAcs" } });
+  it("browses for a folder, saves it and starts a scan", async () => {
+    vi.mocked(open).mockResolvedValue("E:\\Good");
+    const backend = mockBackend({});
     renderPicker();
     await userEvent.click(await screen.findByRole("button", { name: "Browse…" }));
-    await waitFor(() => expect(backend.state.settings.acRoot).toBe("E:\\Wrong"));
-    expect(await screen.findByText("acs.exe was not found in this folder")).toBeInTheDocument();
+    await waitFor(() => expect(backend.state.settings.acRoot).toBe("E:\\Good"));
+    await waitFor(() => expect(backend.state.scansStarted).toBe(1));
+  });
+
+  it("does not save a folder that fails validation", async () => {
+    vi.mocked(open).mockResolvedValue("E:\\Wrong");
+    const backend = mockBackend({ acRoot: "D:\\AC" }, { rootCheck: { "E:\\Wrong": "missingAcs" } });
+    renderPicker();
+    await userEvent.click(await screen.findByRole("button", { name: "Browse…" }));
+    expect(
+      await screen.findByText("Folder not used: acs.exe was not found in this folder"),
+    ).toBeInTheDocument();
+    expect(backend.state.settings.acRoot).toBe("D:\\AC");
+    expect(backend.state.scansStarted).toBe(0);
+    expect(screen.getByText("D:\\AC")).toBeInTheDocument();
+  });
+
+  it("does not save an auto-detected folder that fails validation", async () => {
+    const backend = mockBackend({}, { detectedRoot: "E:\\Broken", rootCheck: { "E:\\Broken": "missingContent" } });
+    renderPicker();
+    await userEvent.click(await screen.findByRole("button", { name: "Detect automatically" }));
+    expect(await screen.findByText("Folder not used: The content folder was not found")).toBeInTheDocument();
+    expect(backend.state.settings.acRoot).toBeNull();
+  });
+
+  it("opens only one folder dialog while one is pending", async () => {
+    let resolve: (path: string | null) => void = () => {};
+    vi.mocked(open).mockClear();
+    vi.mocked(open).mockImplementationOnce(() => new Promise<string | null>((r) => (resolve = r)));
+    mockBackend({});
+    renderPicker();
+    const browse = await screen.findByRole("button", { name: "Browse…" });
+    await userEvent.click(browse);
+    expect(browse).toBeDisabled();
+    await userEvent.click(browse);
+    expect(open).toHaveBeenCalledTimes(1);
+    resolve(null);
+    await waitFor(() => expect(browse).toBeEnabled());
+  });
+
+  it("keeps settings changed while the dialog was open", async () => {
+    let resolve: (path: string | null) => void = () => {};
+    vi.mocked(open).mockImplementationOnce(() => new Promise<string | null>((r) => (resolve = r)));
+    const backend = mockBackend({});
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <GameFolderPicker />
+      </QueryClientProvider>,
+    );
+    await userEvent.click(await screen.findByRole("button", { name: "Browse…" }));
+    // Theme changed elsewhere (e.g. in the setup screen) while the OS dialog is open.
+    client.setQueryData(settingsKey, { ...backend.state.settings, theme: "light" });
+    resolve("E:\\Good");
+    await waitFor(() => expect(backend.state.settings.acRoot).toBe("E:\\Good"));
+    expect(backend.state.settings.theme).toBe("light");
   });
 
   it("shows an error when detection fails", async () => {

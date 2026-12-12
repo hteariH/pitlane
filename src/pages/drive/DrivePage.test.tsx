@@ -15,6 +15,17 @@ describe("DrivePage — car and track", () => {
     expect(await screen.findByRole("heading", { name: "Where is Assetto Corsa installed?" })).toBeInTheDocument();
   });
 
+  it("shows onboarding for an auto-detected folder until the user confirms it", async () => {
+    const backend = mockBackend({ acRoot: "D:\\AC", onboardingCompleted: false }, data);
+    renderApp("/drive");
+    expect(await screen.findByRole("heading", { name: "Where is Assetto Corsa installed?" })).toBeInTheDocument();
+    const next = screen.getByRole("button", { name: /Continue/ });
+    await waitFor(() => expect(next).toBeEnabled());
+    await userEvent.click(next);
+    expect(await screen.findByRole("button", { name: "Choose a car" })).toBeInTheDocument();
+    expect(backend.state.settings.onboardingCompleted).toBe(true);
+  });
+
   it("starts with empty car and track cards", async () => {
     mockBackend(withGame, data);
     renderApp("/drive");

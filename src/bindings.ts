@@ -815,6 +815,11 @@ export type Settings_Deserialize = {
 	theme?: Theme,
 	/**  Assetto Corsa root folder (contains acs.exe). `None` = not configured. */
 	acRoot?: string | null,
+	/**
+	 *  Whether the user has finished first-run setup (welcome, language, theme, game folder).
+	 *  A folder auto-detected at startup does not count: the user still has to confirm it.
+	 */
+	onboardingCompleted?: boolean,
 	/**  Optional custom lobby URL (Kunos-compatible host or direct JSON server list). */
 	lobbyUrl?: string | null,
 };
@@ -825,6 +830,11 @@ export type Settings_Serialize = {
 	theme: Theme,
 	/**  Assetto Corsa root folder (contains acs.exe). `None` = not configured. */
 	acRoot: string | null,
+	/**
+	 *  Whether the user has finished first-run setup (welcome, language, theme, game folder).
+	 *  A folder auto-detected at startup does not count: the user still has to confirm it.
+	 */
+	onboardingCompleted: boolean,
 	/**  Optional custom lobby URL (Kunos-compatible host or direct JSON server list). */
 	lobbyUrl: string | null,
 };

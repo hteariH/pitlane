@@ -123,7 +123,7 @@ function evaluateCsp(required: number | null, csp: CspInfo): CspCheck {
   return csp.build >= required ? "ok" : "outdated";
 }
 
-const DEFAULT_SETTINGS: Settings = { language: null, theme: "dark", acRoot: null, lobbyUrl: null };
+const DEFAULT_SETTINGS: Settings = { language: null, theme: "dark", acRoot: null, onboardingCompleted: false, lobbyUrl: null };
 const IDLE_GAME: GameStatus = { phase: "idle", error: null, summary: null, logTail: [] };
 const IDLE: ScanStatus = { running: false, done: 0, total: 0, cars: 0, tracks: 0, error: null };
 export const IDLE_MOD: ModStatus = { phase: "idle", done: 0, total: 0, preview: null, result: null, error: null };
@@ -152,7 +152,8 @@ function uniqueSorted(values: (string | null | undefined)[]): string[] {
 
 export function mockBackend(initial: Partial<Settings> = {}, opts: BackendOptions = {}) {
   const state = {
-    settings: { ...DEFAULT_SETTINGS, ...structuredClone(initial) } as Settings,
+    // A test that only sets a game folder models an already-onboarded user.
+    settings: { ...DEFAULT_SETTINGS, onboardingCompleted: Boolean(initial.acRoot), ...structuredClone(initial) } as Settings,
     favourites: { car: new Set<string>(), track: new Set<string>() },
     scan: opts.scan ?? IDLE,
     scansStarted: 0,

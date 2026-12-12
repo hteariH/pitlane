@@ -69,8 +69,8 @@ describe("unwrap with non-AppError rejections", () => {
 describe("api", () => {
   it("round-trips settings through the backend", async () => {
     const backend = mockBackend();
-    await api.setSettings({ language: "uk", theme: "light", acRoot: null, lobbyUrl: null });
-    expect(backend.state.settings).toEqual({ language: "uk", theme: "light", acRoot: null, lobbyUrl: null });
-    expect(await api.getSettings()).toEqual({ language: "uk", theme: "light", acRoot: null, lobbyUrl: null });
+    await api.setSettings({ language: "uk", theme: "light", acRoot: null, onboardingCompleted: false, lobbyUrl: null });
+    expect(backend.state.settings).toEqual({ language: "uk", theme: "light", acRoot: null, onboardingCompleted: false, lobbyUrl: null });
+    expect(await api.getSettings()).toEqual({ language: "uk", theme: "light", acRoot: null, onboardingCompleted: false, lobbyUrl: null });
   });
 });
