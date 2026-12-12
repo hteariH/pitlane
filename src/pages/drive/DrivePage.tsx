@@ -4,7 +4,7 @@ import { ContentPicker } from "../../components/ContentPicker";
 import type { ContentKind } from "../../lib/api";
 import { useDriveEditor } from "../../lib/drive";
 import { parseTrackKey, trackKey } from "../../lib/library";
-import { useSettings } from "../../lib/settings";
+import { needsSetup, useSettings } from "../../lib/settings";
 import { AssistsCard } from "./AssistsCard";
 import { CarCard } from "./CarCard";
 import { ConditionsCard } from "./ConditionsCard";
@@ -18,7 +18,7 @@ export function DrivePage() {
   const [picker, setPicker] = useState<ContentKind | null>(null);
 
   if (!settings) return null;
-  if (!settings.acRoot) return <GameFolderSetup />;
+  if (needsSetup(settings)) return <GameFolderSetup />;
   if (!setup) return null;
 
   return (

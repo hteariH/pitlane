@@ -29,6 +29,9 @@ pub struct Settings {
     pub theme: Theme,
     /// Assetto Corsa root folder (contains acs.exe). `None` = not configured.
     pub ac_root: Option<String>,
+    /// Whether the user has finished first-run setup (welcome, language, theme, game folder).
+    /// A folder auto-detected at startup does not count: the user still has to confirm it.
+    pub onboarding_completed: bool,
     /// Optional custom lobby URL (Kunos-compatible host or direct JSON server list).
     pub lobby_url: Option<String>,
 }
@@ -53,6 +56,16 @@ pub fn load(conn: &Connection) -> Result<Settings, AppError> {
         read_field(obj, "theme", &mut settings.theme);
         read_field(obj, "acRoot", &mut settings.ac_root);
         read_field(obj, "lobbyUrl", &mut settings.lobby_url);
+        // Settings saved before this flag existed (or with an unreadable value): whoever
+        // already picked a game folder has been through setup.
+        settings.onboarding_completed = match obj.get("onboardingCompleted") {
+            Some(serde_json::Value::Bool(done)) => *done,
+            Some(other) => {
+                log::warn!("ignoring invalid setting onboardingCompleted: {other}");
+                settings.ac_root.is_some()
+            }
+            None => settings.ac_root.is_some(),
+        };
         settings.lobby_url = settings
             .lobby_url
             .map(|s| s.trim().to_string())
@@ -100,6 +113,7 @@ mod tests {
                 language: None,
                 theme: Theme::Dark,
                 ac_root: None,
+                onboarding_completed: false,
                 lobby_url: None,
             }
         );
@@ -112,6 +126,7 @@ mod tests {
             language: Some(Language::Uk),
             theme: Theme::Light,
             ac_root: None,
+            onboarding_completed: true,
             lobby_url: Some("http://127.0.0.1:8090/servers.json".into()),
         };
         save(&conn, &s).unwrap();
@@ -124,11 +139,12 @@ mod tests {
             language: Some(Language::Uk),
             theme: Theme::Light,
             ac_root: Some(r"D:\Games\assettocorsa".into()),
+            onboarding_completed: false,
             lobby_url: None,
         };
         assert_eq!(
             serde_json::to_string(&s).unwrap(),
-            r#"{"language":"uk","theme":"light","acRoot":"D:\\Games\\assettocorsa","lobbyUrl":null}"#
+            r#"{"language":"uk","theme":"light","acRoot":"D:\\Games\\assettocorsa","onboardingCompleted":false,"lobbyUrl":null}"#
         );
     }
 
@@ -149,6 +165,7 @@ mod tests {
                 language: None,
                 theme: Theme::Light,
                 ac_root: None,
+                onboarding_completed: false,
                 lobby_url: None,
             }
         );
@@ -169,6 +186,7 @@ mod tests {
                 language: Some(Language::Uk),
                 theme: Theme::Dark,
                 ac_root: Some(r"D:\AC".into()),
+                onboarding_completed: true,
                 lobby_url: None,
             }
         );
@@ -190,5 +208,45 @@ mod tests {
         let conn = open_in_memory().unwrap();
         kv_set(&conn, "settings", "[1,2,3]").unwrap();
         assert_eq!(load(&conn).unwrap(), Settings::default());
+    }
+
+    #[test]
+    fn legacy_settings_with_a_game_folder_count_as_onboarded() {
+        let conn = open_in_memory().unwrap();
+        kv_set(&conn, "settings", r#"{"theme":"light","acRoot":"D:\\AC"}"#).unwrap();
+        assert!(load(&conn).unwrap().onboarding_completed);
+    }
+
+    #[test]
+    fn legacy_settings_without_a_game_folder_still_need_onboarding() {
+        let conn = open_in_memory().unwrap();
+        kv_set(&conn, "settings", r#"{"theme":"light","acRoot":null}"#).unwrap();
+        assert!(!load(&conn).unwrap().onboarding_completed);
+    }
+
+    #[test]
+    fn explicit_flag_wins_over_the_legacy_rule() {
+        let conn = open_in_memory().unwrap();
+        kv_set(
+            &conn,
+            "settings",
+            r#"{"acRoot":"D:\\AC","onboardingCompleted":false}"#,
+        )
+        .unwrap();
+        assert!(!load(&conn).unwrap().onboarding_completed);
+    }
+
+    #[test]
+    fn invalid_flag_falls_back_to_the_legacy_rule() {
+        let conn = open_in_memory().unwrap();
+        kv_set(
+            &conn,
+            "settings",
+            r#"{"acRoot":"D:\\AC","onboardingCompleted":null}"#,
+        )
+        .unwrap();
+        assert!(load(&conn).unwrap().onboarding_completed);
+        kv_set(&conn, "settings", r#"{"onboardingCompleted":"yes"}"#).unwrap();
+        assert!(!load(&conn).unwrap().onboarding_completed);
     }
 }

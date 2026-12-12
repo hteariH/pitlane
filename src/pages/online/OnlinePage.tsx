@@ -12,7 +12,7 @@ import {
   useServers,
   useSetServerFavourite,
 } from "../../lib/online";
-import { useSettings } from "../../lib/settings";
+import { needsSetup, useSettings } from "../../lib/settings";
 import { AddServerDialog } from "./AddServerDialog";
 import { OnlineToolbar } from "./OnlineToolbar";
 import { ServerDetailsPane } from "./ServerDetailsPane";
@@ -27,7 +27,7 @@ export function OnlinePage({ initialServerId }: { initialServerId?: string }) {
   const [selectedFallback, setSelectedFallback] = useState<ServerSummary | null>(null);
   const [addOpen, setAddOpen] = useState(false);
 
-  const hasGame = Boolean(settings?.acRoot);
+  const hasGame = settings ? !needsSetup(settings) : false;
   const status = useOnlineStatus();
   const page = useServers(query, hasGame);
   const refresh = useRefreshServers();
@@ -53,7 +53,7 @@ export function OnlinePage({ initialServerId }: { initialServerId?: string }) {
   }, [hasGame, status.data, triggerRefresh]);
 
   if (!settings) return null;
-  if (!settings.acRoot) return <GameFolderSetup />;
+  if (needsSetup(settings)) return <GameFolderSetup />;
 
   const servers = page.data?.servers ?? [];
   const selectedServer: ServerSummary | undefined =

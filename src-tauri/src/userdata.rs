@@ -414,6 +414,7 @@ mod tests {
                 language: Some(Language::Uk),
                 theme: Theme::Light,
                 ac_root: Some(r"D:\AC".into()),
+                onboarding_completed: true,
                 lobby_url: Some("http://127.0.0.1:18080".into()),
             },
         )

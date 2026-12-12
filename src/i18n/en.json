@@ -152,6 +152,7 @@
     "browse": "Browse…",
     "notFound": "Assetto Corsa was not found automatically. Choose the game folder manually.",
     "error": "Something went wrong: {{error}}",
+    "rejected": "Folder not used: {{reason}}",
     "check": {
       "ok": "Assetto Corsa found",
       "notFound": "This folder does not exist",
@@ -161,6 +162,7 @@
     "setupWelcome": "Welcome to Pitlane",
     "setupTitle": "Where is Assetto Corsa installed?",
     "setupText": "Pitlane needs your Assetto Corsa folder to index cars and tracks, install mods and launch sessions.",
+    "setupContinue": "Continue",
     "setupSafety": "Pitlane never runs as administrator, never deletes original Kunos content, and backs up files before replacing them."
   },
   "library": {

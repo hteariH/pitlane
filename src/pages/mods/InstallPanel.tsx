@@ -57,6 +57,7 @@ export function InstallPanel() {
   const analyze = useAnalyzeMods();
   const discard = useDiscardMods();
   const [dragging, setDragging] = useState(false);
+  const [choosing, setChoosing] = useState(false);
   const { mutate } = analyze;
   const busy = isModBusy(status) || analyze.isPending;
   // Drops are ignored while unpacking, installing or previewing; a ref keeps the listener subscribed once.
@@ -88,11 +89,15 @@ export function InstallPanel() {
   }, [mutate]);
 
   const choose = (kind: "archive" | "folder") => {
+    // One native dialog at a time: rapid clicks must not stack duplicate dialogs.
+    if (choosing) return;
+    setChoosing(true);
     chooseSources(kind, t("mods.archives"))
       .then((paths) => {
         if (paths) mutate(paths);
       })
-      .catch((e: unknown) => void logError(`choosing mod files failed: ${String(e)}`));
+      .catch((e: unknown) => void logError(`choosing mod files failed: ${String(e)}`))
+      .finally(() => setChoosing(false));
   };
 
   return (
@@ -116,11 +121,11 @@ export function InstallPanel() {
             <p className="text-sm">{t("mods.dropHint")}</p>
             <p className="text-xs text-muted">{t("mods.formats")}</p>
             <div className="flex gap-2">
-              <button type="button" className={`${actionButton} disabled:opacity-50`} disabled={busy} onClick={() => choose("archive")}>
+              <button type="button" className={`${actionButton} disabled:opacity-50`} disabled={busy || choosing} onClick={() => choose("archive")}>
                 <FileArchive size={16} aria-hidden />
                 {t("mods.chooseArchive")}
               </button>
-              <button type="button" className={`${actionButton} disabled:opacity-50`} disabled={busy} onClick={() => choose("folder")}>
+              <button type="button" className={`${actionButton} disabled:opacity-50`} disabled={busy || choosing} onClick={() => choose("folder")}>
                 <FolderOpen size={16} aria-hidden />
                 {t("mods.chooseFolder")}
               </button>

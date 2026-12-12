@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ContentKind, LibraryQuery } from "../../lib/api";
 import { EMPTY_QUERY, trackKey, useCars, useFacets, useScanStatus, useStartScan, useTracks } from "../../lib/library";
-import { useSettings } from "../../lib/settings";
+import { needsSetup, useSettings } from "../../lib/settings";
 import { GameFolderSetup } from "../../components/GameFolderSetup";
 import { CarDetails } from "./CarDetails";
 import { ContentGrid } from "./ContentGrid";
@@ -24,7 +24,7 @@ export function LibraryPage() {
   const startScan = useStartScan();
 
   if (!settings) return null;
-  if (!settings.acRoot) return <GameFolderSetup />;
+  if (needsSetup(settings)) return <GameFolderSetup />;
 
   const items = kind === "car" ? carItems(cars.data ?? []) : trackItems(tracks.data ?? []);
 
