@@ -141,6 +141,15 @@ describe("LibraryPage", () => {
     );
   });
 
+  it("blocks Disable and Delete while the game is running", async () => {
+    mockBackend(withGame, { ...data, gameStatus: { phase: "running", error: null, summary: null, logTail: [] } });
+    renderApp("/library");
+    await userEvent.click(await screen.findByRole("button", { name: "Formula Hybrid" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Disable" })).toBeDisabled());
+    expect(screen.getByRole("button", { name: "Delete" })).toBeDisabled();
+    expect(screen.getByText("Close Assetto Corsa to change cars or tracks.")).toBeInTheDocument();
+  });
+
   it("shows why a mod could not be disabled", async () => {
     mockBackend(withGame, { ...data, contentError: "cannot write to D:\\AC\\content\\cars" });
     renderApp("/library");

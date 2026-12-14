@@ -262,6 +262,10 @@
     "existing": "Installed: {{details}}",
     "carFor": "Car for {{name}}",
     "chooseCar": "Choose a car",
+    "locked": {
+      "game": "Close Assetto Corsa to change cars or tracks.",
+      "csp": "Wait for the Custom Shaders Patch operation to finish."
+    },
     "chooseCarHint": "Choose a car for every skin, or skip it.",
     "executablesTitle": "Program files",
     "executables": "These files can run programs. Mods do not need them; check where the archive comes from.",

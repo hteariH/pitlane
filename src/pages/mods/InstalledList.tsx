@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import type { ContentKind, LibraryQuery } from "../../lib/api";
 import { EMPTY_QUERY, useCars, useTracks } from "../../lib/library";
-import { isModBusy, useDeleteContent, useDisabledContent, useModStatus, useSetContentEnabled } from "../../lib/mods";
+import { isModBusy, useContentLock, useDeleteContent, useDisabledContent, useModStatus, useSetContentEnabled } from "../../lib/mods";
 import { actionButton } from "../library/details";
 import { card } from "../drive/fields";
 
@@ -25,7 +25,8 @@ export function InstalledList() {
   const setEnabled = useSetContentEnabled();
   const remove = useDeleteContent();
   const modStatus = useModStatus();
-  const busy = setEnabled.isPending || remove.isPending || isModBusy(modStatus.data);
+  const lock = useContentLock();
+  const busy = setEnabled.isPending || remove.isPending || isModBusy(modStatus.data) || lock !== null;
   const [confirm, setConfirm] = useState<Entry | null>(null);
 
   const trackIds = new Set<string>();
@@ -44,6 +45,11 @@ export function InstalledList() {
       <h2 id="mods-installed" className="text-lg font-semibold">
         {t("mods.installed")}
       </h2>
+      {lock && (
+        <p role="status" className="text-sm text-muted">
+          {t(`mods.locked.${lock}`)}
+        </p>
+      )}
       {error && (
         <p role="alert" className="text-sm text-accent">
           {error.message}

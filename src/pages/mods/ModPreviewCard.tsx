@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ItemInfo, ModAction, ModKind, ModPreview, PreviewItem } from "../../lib/api";
 import { EMPTY_QUERY, useCars } from "../../lib/library";
-import { useInstallMods } from "../../lib/mods";
+import { useContentLock, useInstallMods } from "../../lib/mods";
 import { actionButton } from "../library/details";
 
 const KINDS: ModKind[] = ["car", "track", "skin", "weather"];
@@ -31,6 +31,7 @@ function details(info: ItemInfo, language: string): string {
 export function ModPreviewCard({ preview, onCancel }: { preview: ModPreview; onCancel: () => void }) {
   const { t, i18n } = useTranslation();
   const install = useInstallMods();
+  const lock = useContentLock();
   const { data: cars } = useCars(EMPTY_QUERY);
   const [rows, setRows] = useState<Record<number, Row>>(() =>
     Object.fromEntries(preview.items.map((i) => [i.index, { action: i.defaultAction, skinCar: i.skinCar ?? null }])),
@@ -150,6 +151,11 @@ export function ModPreviewCard({ preview, onCancel }: { preview: ModPreview; onC
         </details>
       )}
       {missingCar && <p className="text-xs text-accent">{t("mods.chooseCarHint")}</p>}
+      {lock && (
+        <p role="status" className="text-sm text-muted">
+          {t(`mods.locked.${lock}`)}
+        </p>
+      )}
       {install.error && (
         <p role="alert" className="text-sm text-accent">
           {install.error.message}
@@ -159,7 +165,7 @@ export function ModPreviewCard({ preview, onCancel }: { preview: ModPreview; onC
         <button
           type="button"
           className={`${actionButton} border-accent disabled:opacity-50`}
-          disabled={!anything || missingCar || install.isPending}
+          disabled={!anything || missingCar || install.isPending || lock !== null}
           onClick={submit}
         >
           {t("mods.installButton")}
