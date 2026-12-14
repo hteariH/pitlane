@@ -1,6 +1,8 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api, type ContentKind, type InstallChoice, type ModStatus } from "./api";
+import { isCspJobBusy, useCspJobStatus } from "./csp";
+import { isBusy as isGameBusy, useGameStatus } from "./drive";
 import { markScanRunning } from "./library";
 
 export const MOD_STATUS_KEY = ["modStatus"] as const;
@@ -8,6 +10,18 @@ export const IDLE_MOD_STATUS: ModStatus = { phase: "idle", done: 0, total: 0, pr
 export const ARCHIVE_EXTENSIONS = ["zip", "7z", "rar"];
 
 export const isModBusy = (status?: ModStatus) => status?.phase === "unpacking" || status?.phase === "installing";
+
+/**
+ * Why car / track files must not be changed right now: the game (it keeps `.kn5` / `data.acd` open) or a
+ * Custom Shaders Patch job is running. The backend refuses these changes too; this only keeps the buttons honest.
+ */
+export function useContentLock(): "game" | "csp" | null {
+  const game = useGameStatus();
+  const cspJob = useCspJobStatus();
+  if (isGameBusy(game.data)) return "game";
+  if (isCspJobBusy(cspJob.data)) return "csp";
+  return null;
+}
 
 /** Polls while unpacking or installing; after an install it follows the rescan the backend started. */
 export function useModStatus() {

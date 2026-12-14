@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import type { ContentKind, Origin } from "../../lib/api";
 import { useSetUserTag, useUserTags } from "../../lib/library";
-import { isModBusy, useDeleteContent, useModStatus, useSetContentEnabled } from "../../lib/mods";
+import { isModBusy, useContentLock, useDeleteContent, useModStatus, useSetContentEnabled } from "../../lib/mods";
 import { actionButton } from "./details";
 
 interface ManageProps {
@@ -23,9 +23,10 @@ export function ManageActions({ kind, id, name, origin, onRemoved }: ManageProps
   const disable = useSetContentEnabled();
   const remove = useDeleteContent();
   const modStatus = useModStatus();
+  const lock = useContentLock();
   const [confirm, setConfirm] = useState(false);
   if (origin === "kunos") return null;
-  const busy = disable.isPending || remove.isPending || isModBusy(modStatus.data);
+  const busy = disable.isPending || remove.isPending || isModBusy(modStatus.data) || lock !== null;
   const error = disable.error ?? remove.error;
   return (
     <>
@@ -47,6 +48,11 @@ export function ManageActions({ kind, id, name, origin, onRemoved }: ManageProps
           {t("library.delete")}
         </button>
       </div>
+      {lock && (
+        <p role="status" className="text-sm text-muted">
+          {t(`mods.locked.${lock}`)}
+        </p>
+      )}
       {error && (
         <p role="alert" className="text-sm text-accent">
           {error.message}

@@ -4,6 +4,7 @@ import type { DriveSetup, GameStatus } from "../../lib/api";
 import { isCspJobBusy, useCspJobStatus } from "../../lib/csp";
 import { isBusy, useClearGameStatus, useGameStatus, useLaunchGame } from "../../lib/drive";
 import { formatLapTime } from "../../lib/format";
+import { isModBusy, useModStatus } from "../../lib/mods";
 import { actionButton } from "../library/details";
 import { card } from "./fields";
 
@@ -66,9 +67,10 @@ export function SessionPanel({ setup }: { setup: DriveSetup }) {
   const { t } = useTranslation();
   const { data: status } = useGameStatus();
   const { data: cspJob } = useCspJobStatus();
+  const { data: modStatus } = useModStatus();
   const launch = useLaunchGame();
   const clear = useClearGameStatus();
-  const busy = isBusy(status) || launch.isPending || isCspJobBusy(cspJob);
+  const busy = isBusy(status) || launch.isPending || isCspJobBusy(cspJob) || isModBusy(modStatus);
   const ready = Boolean(setup.carId && setup.trackId);
 
   return (

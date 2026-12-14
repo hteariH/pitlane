@@ -41,6 +41,17 @@ describe("DrivePage — session", () => {
     expect(screen.getByRole("button", { name: "Go" })).toBeDisabled();
   });
 
+  it("disables Go while a mod install is running", async () => {
+    mockBackend(withGame, {
+      ...data,
+      driveSetup: ready,
+      modStatus: { phase: "installing", done: 1, total: 5, preview: null, result: null, error: null },
+    });
+    renderApp("/drive");
+    const go = await screen.findByRole("button", { name: "Go" });
+    await waitFor(() => expect(go).toBeDisabled());
+  });
+
   it("shows launch errors", async () => {
     mockBackend(withGame, { ...data, driveSetup: ready, launchError: "the game folder is not set or not valid" });
     renderApp("/drive");

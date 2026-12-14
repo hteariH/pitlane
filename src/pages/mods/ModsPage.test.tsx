@@ -376,6 +376,41 @@ describe("ModsPage", () => {
     expect(screen.getByRole("button", { name: "Uninstall Formula Hybrid" })).toBeDisabled();
   });
 
+  it("blocks installed-list actions while the game is running", async () => {
+    mockBackend(withGame, { ...data, gameStatus: { phase: "running", error: null, summary: null, logTail: [] } });
+    renderApp("/mods");
+    const sw = await screen.findByRole("switch", { name: "Enabled: Formula Hybrid" });
+    await waitFor(() => expect(sw).toBeDisabled());
+    expect(screen.getByRole("button", { name: "Uninstall Formula Hybrid" })).toBeDisabled();
+    expect(screen.getByText("Close Assetto Corsa to change cars or tracks.")).toBeInTheDocument();
+  });
+
+  it("blocks installed-list actions during a CSP job", async () => {
+    mockBackend(withGame, {
+      ...data,
+      cspJobStatus: { phase: "installing", version: "0.2.11", downloadedKb: 0, totalKb: 0, error: null },
+    });
+    renderApp("/mods");
+    const sw = await screen.findByRole("switch", { name: "Enabled: Formula Hybrid" });
+    await waitFor(() => expect(sw).toBeDisabled());
+    expect(screen.getByRole("button", { name: "Uninstall Formula Hybrid" })).toBeDisabled();
+    expect(screen.getByText("Wait for the Custom Shaders Patch operation to finish.")).toBeInTheDocument();
+  });
+
+  it("does not install a previewed mod while the game is running", async () => {
+    mockBackend(withGame, {
+      ...data,
+      modStatus: readyModStatus,
+      gameStatus: { phase: "starting", error: null, summary: null, logTail: [] },
+    });
+    renderApp("/mods");
+    await userEvent.selectOptions(await screen.findByRole("combobox", { name: "Action for Blue Livery" }), "skip");
+    const install = screen.getByRole("button", { name: "Install" });
+    await waitFor(() => expect(install).toBeDisabled());
+    // Once in the preview card and once above the installed list.
+    expect(screen.getAllByText("Close Assetto Corsa to change cars or tracks.")).toHaveLength(2);
+  });
+
   it("renders distinct rows when enabled and disabled copies share an id", async () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     try {
