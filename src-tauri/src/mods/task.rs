@@ -169,9 +169,10 @@ impl ModState {
         });
     }
 
-    /// Takes the previewed job `id` for installation; None if it is not the current preview
-    /// or another management operation is running.
-    pub fn begin_install(&self, id: u32) -> Option<Job> {
+    /// Takes the previewed job `id` for installation, with its preview so a refused install can
+    /// be undone with [`Self::cancel_install`]; None if it is not the current preview or another
+    /// management operation is running.
+    pub fn take_for_install(&self, id: u32) -> Option<(Job, ModPreview)> {
         self.with(|s| {
             if s.status.phase != ModPhase::Ready
                 || s.manage_ops > 0
@@ -179,13 +180,20 @@ impl ModState {
             {
                 return None;
             }
+            let preview = s.status.preview.take()?;
             s.status = ModStatus {
                 phase: ModPhase::Installing,
                 ..ModStatus::default()
             };
-            s.job.take()
+            s.job.take().map(|job| (job, preview))
         })
         .flatten()
+    }
+
+    /// Undoes [`Self::take_for_install`] before any file was touched: the job becomes the
+    /// current preview again. Nothing else can start meanwhile, because Installing is busy.
+    pub fn cancel_install(&self, job: Job, preview: ModPreview) {
+        self.ready(job, preview);
     }
 
     pub fn finish(&self, result: InstallResult) {
@@ -332,7 +340,7 @@ mod tests {
             preview.clone(),
         );
         assert_eq!(s.snapshot().preview, Some(preview));
-        assert!(s.begin_install(99).is_none(), "wrong job id");
+        assert!(s.take_for_install(99).is_none(), "wrong job id");
         let (id2, old) = s.begin_unpack().unwrap();
         assert_eq!(
             (id2, old),
@@ -352,10 +360,10 @@ mod tests {
                 executables: vec![],
             },
         );
-        let job = s.begin_install(id2).unwrap();
+        let job = s.take_for_install(id2).map(|(job, _)| job).unwrap();
         assert_eq!(job.staging, PathBuf::from("st2"));
         assert_eq!(s.snapshot().phase, ModPhase::Installing);
-        assert!(s.begin_install(id2).is_none());
+        assert!(s.take_for_install(id2).is_none());
         s.finish(InstallResult {
             installed: 1,
             ..InstallResult::default()
@@ -406,7 +414,7 @@ mod tests {
             "dropped folders are copied"
         );
 
-        let job = state.begin_install(job).unwrap();
+        let job = state.take_for_install(job).map(|(job, _)| job).unwrap();
         let rescans = Cell::new(0);
         let choices: Vec<InstallChoice> = preview
             .items
@@ -560,10 +568,13 @@ mod tests {
         );
         // While a preview is open, manage is allowed and blocks starting install until done.
         let guard = state.begin_manage().expect("ready allows manage");
-        assert!(state.begin_install(id).is_none());
+        assert!(state.take_for_install(id).is_none());
         drop(guard);
 
-        let _job = state.begin_install(id).expect("install starts");
+        let _job = state
+            .take_for_install(id)
+            .map(|(job, _)| job)
+            .expect("install starts");
         assert!(state.begin_manage().is_none());
         state.finish(InstallResult::default());
         assert!(state.begin_manage().is_some());

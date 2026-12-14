@@ -11,7 +11,7 @@ use crate::launcher;
 use crate::mods::backup_stamp;
 use crate::mods::install::InstallChoice;
 use crate::mods::manage::{self, DisabledItem};
-use crate::mods::task::{self, ModStatus};
+use crate::mods::task::{self, Job, ModStatus};
 use crate::settings;
 use crate::state::{AppState, blocking, lock};
 
@@ -62,6 +62,21 @@ async fn ensure_content_idle(state: &AppState) -> Result<(), AppError> {
     Ok(())
 }
 
+/// Marks the previewed job as installing, then checks the game and CSP state again.
+/// `launch_game` marks the game as starting before it looks at `mods.is_busy()`; marking the
+/// install first here too means one of two racing commands always sees the other (CSP installs
+/// already exclude mod jobs through `begin_manage`). A refused job goes back to being the preview.
+fn take_install_job(state: &AppState, id: u32) -> Result<Job, AppError> {
+    let Some((job, preview)) = state.mods.take_for_install(id) else {
+        return Err(AppError::Mod("this preview is no longer available".into()));
+    };
+    if let Err(e) = ensure_app_idle(state) {
+        state.mods.cancel_install(job, preview);
+        return Err(e);
+    }
+    Ok(job)
+}
+
 /// Unpacks and inspects dropped archives or folders in the background; poll
 /// [`get_mod_status`] for the preview. Returns the job id.
 #[tauri::command]
@@ -105,9 +120,7 @@ pub async fn install_mods(
 ) -> Result<(), AppError> {
     ensure_content_idle(&state).await?;
     let root = game_root(&state).await?;
-    let Some(job) = state.mods.begin_install(job) else {
-        return Err(AppError::Mod("this preview is no longer available".into()));
-    };
+    let job = take_install_job(&state, job)?;
     let mods = state.mods.clone();
     let backup_root = state
         .paths
@@ -252,6 +265,48 @@ mod tests {
         let (_tmp, state) = state();
         assert!(state.csp.begin_download("0.2.9".into(), 0));
         assert!(mod_error(ensure_app_idle(&state)).contains("Custom Shaders Patch"));
+    }
+
+    fn ready_preview(state: &AppState) -> u32 {
+        let (id, _) = state.mods.begin_unpack().unwrap();
+        let preview = crate::mods::install::ModPreview {
+            job: id,
+            items: vec![],
+            unknown: vec![],
+            executables: vec![],
+        };
+        state.mods.ready(
+            Job {
+                id,
+                staging: PathBuf::from("staging"),
+                items: vec![],
+            },
+            preview,
+        );
+        id
+    }
+
+    #[test]
+    fn an_install_refused_after_marking_keeps_the_preview() {
+        let (_tmp, state) = state();
+        let id = ready_preview(&state);
+        state.game.set(GameStatus {
+            phase: GamePhase::Starting,
+            ..GameStatus::default()
+        });
+        let Err(err) = take_install_job(&state, id) else {
+            panic!("the install must be refused");
+        };
+        assert!(matches!(err, AppError::Mod(m) if m.contains("Assetto Corsa")));
+        let status = state.mods.snapshot();
+        assert_eq!(status.phase, task::ModPhase::Ready);
+        assert_eq!(status.preview.map(|p| p.job), Some(id));
+        assert!(!state.mods.is_busy());
+
+        state.game.set(GameStatus::default());
+        let job = take_install_job(&state, id).unwrap();
+        assert_eq!(job.id, id);
+        assert!(state.mods.is_busy(), "launch_game now sees the install");
     }
 
     #[test]
