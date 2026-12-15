@@ -43,6 +43,11 @@ export function useAcRootCheck(path: string | null) {
   return useQuery({ queryKey: ["acRootCheck", path], queryFn: () => api.checkAcRoot(path!), enabled: path !== null });
 }
 
+/** Steam / Visual C++ runtime check shown during first-run setup; it cannot change while the app runs. */
+export function useEnvCheck() {
+  return useQuery({ queryKey: ["envCheck"], queryFn: api.checkEnvironment, staleTime: Infinity, retry: false });
+}
+
 export function useSetFavourite() {
   const queryClient = useQueryClient();
   return useMutation({

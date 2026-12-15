@@ -13,6 +13,7 @@ import {
   type CspRelease_Serialize,
   type DisabledItem,
   type DriveSetup,
+  type EnvCheck,
   type Facets,
   type GameStatus,
   type InstallChoice,
@@ -65,6 +66,7 @@ export type {
   DisabledItem,
   DriveMode,
   DriveSetup,
+  EnvCheck,
   Facets,
   FreeCarSlot,
   GamePhase,
@@ -144,6 +146,7 @@ export const api = {
   },
   detectAcRoot: async (): Promise<string | null> => unwrap(await commands.detectAcRoot()),
   checkAcRoot: async (path: string): Promise<AcRootCheck> => unwrap(await commands.checkAcRoot(path)),
+  checkEnvironment: async (): Promise<EnvCheck> => unwrap(await commands.checkEnvironment()),
   getAppInfo: async (): Promise<AppInfo> => unwrap(await commands.getAppInfo()),
   openAppDir: async (kind: AppDir): Promise<void> => {
     unwrap(await commands.openAppDir(kind));

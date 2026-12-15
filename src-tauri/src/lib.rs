@@ -6,6 +6,7 @@ mod csp;
 mod csp_commands;
 mod drive;
 mod drive_commands;
+mod env_check;
 mod error;
 mod fatal;
 mod favourites;
@@ -52,6 +53,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             commands::set_settings,
             commands::detect_ac_root,
             commands::check_ac_root,
+            commands::check_environment,
             commands::get_app_info,
             commands::open_app_dir,
             commands::export_user_data,
