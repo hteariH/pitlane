@@ -10,6 +10,7 @@ import type {
   CspRelease,
   DisabledItem,
   DriveSetup,
+  EnvCheck,
   Facets,
   GameStatus,
   InstallChoice,
@@ -39,6 +40,8 @@ export interface BackendCall {
 
 export interface BackendOptions {
   detectedRoot?: string | null;
+  env?: EnvCheck;
+  envError?: string;
   rootCheck?: Record<string, AcRootCheck>;
   cars?: CarDetails[];
   tracks?: TrackDetails[];
@@ -211,6 +214,9 @@ export function mockBackend(initial: Partial<Settings> = {}, opts: BackendOption
         return opts.detectedRoot ?? null;
       case "check_ac_root":
         return opts.rootCheck?.[args.path as string] ?? "ok";
+      case "check_environment":
+        if (opts.envError) throw { kind: "Io", message: opts.envError };
+        return opts.env ?? { steam: true, vcRedist: true };
       case "get_app_info":
         return opts.appInfo ?? DEFAULT_APP_INFO;
       case "open_app_dir":

@@ -5,6 +5,7 @@ use tauri::State;
 use tauri_plugin_opener::OpenerExt;
 
 use crate::ac_detect::{self, AcRootCheck};
+use crate::env_check::{self, EnvCheck};
 use crate::error::AppError;
 use crate::settings::{self as settings_store, Settings};
 use crate::state::{AppState, blocking, lock};
@@ -142,4 +143,11 @@ pub async fn detect_ac_root() -> Result<Option<String>, AppError> {
 #[specta::specta]
 pub async fn check_ac_root(path: String) -> Result<AcRootCheck, AppError> {
     blocking(move || Ok(ac_detect::check_root(std::path::Path::new(&path)))).await
+}
+
+/// First-run environment check (Steam client, Visual C++ runtime); informational only.
+#[tauri::command]
+#[specta::specta]
+pub async fn check_environment() -> Result<EnvCheck, AppError> {
+    blocking(|| Ok(env_check::check())).await
 }

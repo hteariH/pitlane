@@ -11,6 +11,8 @@ export const commands = {
 	setSettings: (settings: Settings_Deserialize, options?: InvokeOptions) => typedError<null, AppError>(__TAURI_INVOKE("set_settings", { settings }, options)),
 	detectAcRoot: (options?: InvokeOptions) => typedError<string | null, AppError>(__TAURI_INVOKE("detect_ac_root", undefined, options)),
 	checkAcRoot: (path: string, options?: InvokeOptions) => typedError<AcRootCheck, AppError>(__TAURI_INVOKE("check_ac_root", { path }, options)),
+	/**  First-run environment check (Steam client, Visual C++ runtime); informational only. */
+	checkEnvironment: (options?: InvokeOptions) => typedError<EnvCheck, AppError>(__TAURI_INVOKE("check_environment", undefined, options)),
 	getAppInfo: (options?: InvokeOptions) => typedError<AppInfo, AppError>(__TAURI_INVOKE("get_app_info", undefined, options)),
 	/**
 	 *  Opens one of Pitlane's own diagnostic folders (logs or backups) in Explorer without
@@ -309,6 +311,13 @@ export type DriveSetup_Serialize = {
 	race: RaceOptions,
 	assistPreset: AssistPreset,
 	assists: Assists,
+};
+
+export type EnvCheck = {
+	/**  Steam's client is installed (its `steam.exe` exists in the Steam folder). */
+	steam: boolean,
+	/**  The 32-bit Visual C++ 2015-2022 runtime that `acs.exe` links against is installed. */
+	vcRedist: boolean,
 };
 
 export type Facets = {

@@ -5,6 +5,7 @@ import type { Language, Settings, Theme } from "../bindings";
 import { useAcRootCheck } from "../lib/library";
 import { useSettings, useUpdateSettings } from "../lib/settings";
 import { GameFolderPicker } from "./GameFolderPicker";
+import { SetupChecks } from "./SetupChecks";
 
 const select =
   "rounded-md border border-line bg-bg px-2.5 py-1.5 text-sm text-text outline-none focus:border-accent";
@@ -79,6 +80,8 @@ export function GameFolderSetup() {
       )}
 
       <GameFolderPicker />
+
+      {ready && <SetupChecks />}
 
       <div className="flex flex-col items-end gap-2">
         <button

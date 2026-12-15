@@ -163,7 +163,37 @@
     "setupTitle": "Where is Assetto Corsa installed?",
     "setupText": "Pitlane needs your Assetto Corsa folder to index cars and tracks, install mods and launch sessions.",
     "setupContinue": "Continue",
-    "setupSafety": "Pitlane never runs as administrator, never deletes original Kunos content, and backs up files before replacing them."
+    "setupSafety": "Pitlane never runs as administrator, never deletes original Kunos content, and backs up files before replacing them.",
+    "env": {
+      "title": "Environment check",
+      "hint": "These checks are advisory; you can continue without them.",
+      "checking": "Checking…",
+      "steam": {
+        "label": "Steam",
+        "ok": "Steam is installed",
+        "missing": "Steam was not found. Pitlane still works with a non-Steam copy of the game."
+      },
+      "vcRedist": {
+        "label": "Visual C++ runtime",
+        "ok": "Visual C++ 2015–2022 (x86) is installed",
+        "missing": "Visual C++ 2015–2022 (x86) was not found. Assetto Corsa may fail to start without it."
+      },
+      "csp": {
+        "label": "Custom Shaders Patch",
+        "ok": "Installed ({{version}})",
+        "okNoVersion": "Installed",
+        "disabled": "Installed but turned off",
+        "missing": "Not installed. It is optional; you can add it later on the Mods page."
+      },
+      "index": {
+        "label": "Library index",
+        "running": "Indexing content… {{done}} / {{total}}",
+        "starting": "Indexing content…",
+        "done": "Indexed: cars {{cars}}, tracks {{tracks}}",
+        "failed": "Indexing failed: {{error}}"
+      },
+      "failed": "Could not run the check: {{error}}"
+    }
   },
   "library": {
     "cars": "Cars",

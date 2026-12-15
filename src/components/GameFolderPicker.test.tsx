@@ -4,6 +4,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { api } from "../lib/api";
+import { CSP_INFO_KEY } from "../lib/csp";
 import { settingsKey } from "../lib/settings";
 import { mockBackend } from "../test/backend";
 import { GameFolderPicker } from "./GameFolderPicker";
@@ -48,6 +49,28 @@ describe("GameFolderPicker", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Browse…" }));
     await waitFor(() => expect(backend.state.settings.acRoot).toBe("E:\\Good"));
     await waitFor(() => expect(backend.state.scansStarted).toBe(1));
+  });
+
+  it("refreshes the cached CSP status after switching folders", async () => {
+    vi.mocked(open).mockResolvedValue("E:\\Good");
+    const backend = mockBackend({ acRoot: "D:\\AC" });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(CSP_INFO_KEY, {
+      installed: true,
+      enabled: true,
+      version: "0.2.9",
+      build: 3000,
+      disabledExternally: false,
+      backups: [],
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <GameFolderPicker />
+      </QueryClientProvider>,
+    );
+    await userEvent.click(await screen.findByRole("button", { name: "Browse…" }));
+    await waitFor(() => expect(backend.state.settings.acRoot).toBe("E:\\Good"));
+    await waitFor(() => expect(client.getQueryState(CSP_INFO_KEY)?.isInvalidated).toBe(true));
   });
 
   it("does not save a folder that fails validation", async () => {
