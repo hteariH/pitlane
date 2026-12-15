@@ -1,8 +1,10 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { open } from "@tauri-apps/plugin-dialog";
 import { FolderSearch, FolderOpen } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, type AcRootCheck } from "../lib/api";
+import { CSP_INFO_KEY } from "../lib/csp";
 import { useAcRootCheck, useStartScan } from "../lib/library";
 import { useSettings, useUpdateSettings } from "../lib/settings";
 
@@ -12,6 +14,7 @@ const button =
 export function GameFolderPicker() {
   const { t } = useTranslation();
   const { data: settings } = useSettings();
+  const queryClient = useQueryClient();
   const updateSettings = useUpdateSettings();
   const startScan = useStartScan();
   const check = useAcRootCheck(settings?.acRoot ?? null);
@@ -43,6 +46,8 @@ export function GameFolderPicker() {
       return;
     }
     await updateSettings({ acRoot: path });
+    // The backend drops its CSP cache on a folder change; the cached status belongs to the old folder.
+    void queryClient.invalidateQueries({ queryKey: CSP_INFO_KEY });
     startScan.mutate();
   };
 

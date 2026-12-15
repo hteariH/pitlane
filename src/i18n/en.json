@@ -189,7 +189,7 @@
         "label": "Library index",
         "running": "Indexing content… {{done}} / {{total}}",
         "starting": "Indexing content…",
-        "done": "{{cars}} cars and {{tracks}} tracks indexed",
+        "done": "Indexed: cars {{cars}}, tracks {{tracks}}",
         "failed": "Indexing failed: {{error}}"
       },
       "failed": "Could not run the check: {{error}}"

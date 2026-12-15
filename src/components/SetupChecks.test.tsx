@@ -26,7 +26,7 @@ describe("SetupChecks", () => {
     expect(await (await row("steam")).findByText("Steam is installed")).toBeInTheDocument();
     expect(await (await row("vcRedist")).findByText("Visual C++ 2015–2022 (x86) is installed")).toBeInTheDocument();
     expect(await (await row("csp")).findByText("Installed (0.2.9)")).toBeInTheDocument();
-    expect(await (await row("index")).findByText("8 cars and 2 tracks indexed")).toBeInTheDocument();
+    expect(await (await row("index")).findByText("Indexed: cars 8, tracks 2")).toBeInTheDocument();
     for (const id of ["steam", "vcRedist", "csp", "index"]) {
       expect(screen.getByTestId(`env-${id}`)).toHaveAttribute("data-tone", "ok");
     }
